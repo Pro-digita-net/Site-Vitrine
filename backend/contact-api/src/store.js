@@ -1,7 +1,12 @@
+import { config } from "./config.js";
 import { getPool, withTransaction } from "./db.js";
 import { naturalKey, requestHash } from "./submission.js";
 
-export const OPERATIONS = ["email", "crm"];
+/**
+ * Opérations planifiées pour une nouvelle demande : notification interne + transmission à Atlas.
+ * L'ancienne opération `crm` (Genesis) n'est plus jamais créée ni exécutée.
+ */
+export const operationsFor = () => ["email", "atlas"];
 const DUPLICATE_WINDOW = "24 hours";
 
 export class ConflictError extends Error {}
@@ -59,7 +64,7 @@ export async function createSubmission(submission, idempotencyKey) {
     await client.query(
       `INSERT INTO site.contact_operations (submission_id, kind)
        SELECT $1, unnest($2::text[])`,
-      [row.id, OPERATIONS],
+      [row.id, operationsFor()],
     );
     await client.query(
       "INSERT INTO site.contact_events (submission_id, kind, event) VALUES ($1, 'submission', 'recorded')",
@@ -70,7 +75,7 @@ export async function createSubmission(submission, idempotencyKey) {
 }
 
 /** Réserve les opérations à exécuter (en attente, ou bloquées après un arrêt brutal). */
-export async function claimDueOperations(limit, leaseMs) {
+export async function claimDueOperations(limit, leaseMs, kinds = ["email", "atlas"]) {
   const { rows } = await getPool().query(
     `UPDATE site.contact_operations AS op
         SET status = 'running',
@@ -79,13 +84,14 @@ export async function claimDueOperations(limit, leaseMs) {
             updated_at = clock_timestamp()
       WHERE (op.submission_id, op.kind) IN (
               SELECT submission_id, kind FROM site.contact_operations
-               WHERE (status = 'pending' AND next_attempt_at <= clock_timestamp())
-                  OR (status = 'running' AND locked_until < clock_timestamp())
+               WHERE kind = ANY($3::text[])
+                 AND ((status = 'pending' AND next_attempt_at <= clock_timestamp())
+                  OR (status = 'running' AND locked_until < clock_timestamp()))
                ORDER BY next_attempt_at
                LIMIT $1
                FOR UPDATE SKIP LOCKED)
       RETURNING op.submission_id, op.kind, op.attempts`,
-    [limit, leaseMs],
+    [limit, leaseMs, kinds],
   );
   return rows;
 }
@@ -111,6 +117,41 @@ export async function markSucceeded(id, kind, externalId) {
   });
 }
 
+/**
+ * Livraison confirmée par un reçu durable (Atlas) : reçu et statut écrits dans la même transaction.
+ * Un reçu déjà présent n'est jamais remplacé ; un reçu différent est tracé pour contrôle.
+ */
+export async function markDelivered(id, kind, receipt) {
+  await withTransaction(async (client) => {
+    const inserted = await client.query(
+      `INSERT INTO site.delivery_receipts (submission_id, target, receipt_id, received_at, http_status, correlation_id)
+       VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (submission_id, target) DO NOTHING RETURNING receipt_id`,
+      [id, kind, receipt.receiptId, receipt.receivedAt, receipt.status, receipt.correlationId],
+    );
+    let kept = receipt.receiptId;
+    if (!inserted.rows[0]) {
+      kept = (await client.query("SELECT receipt_id FROM site.delivery_receipts WHERE submission_id = $1 AND target = $2", [id, kind])).rows[0].receipt_id;
+      if (kept !== receipt.receiptId) {
+        await client.query(
+          "INSERT INTO site.contact_events (submission_id, kind, event, detail) VALUES ($1, $2, 'receipt_mismatch', $3)",
+          [id, kind, `Reçu ${receipt.receiptId} différent du reçu enregistré ${kept} (corrélation ${receipt.correlationId}).`],
+        );
+      }
+    }
+    await client.query(
+      `UPDATE site.contact_operations
+          SET status = 'succeeded', external_id = $3, last_error = NULL, last_error_code = NULL, locked_until = NULL,
+              completed_at = clock_timestamp(), updated_at = clock_timestamp()
+        WHERE submission_id = $1 AND kind = $2`,
+      [id, kind, kept],
+    );
+    await client.query(
+      "INSERT INTO site.contact_events (submission_id, kind, event, detail) VALUES ($1, $2, 'succeeded', $3)",
+      [id, kind, `reçu ${kept} · HTTP ${receipt.status} · corrélation ${receipt.correlationId}`],
+    );
+  });
+}
+
 /** Ajoute une ligne à l'historique d'une demande. */
 export async function recordEvent(id, kind, event, detail = null) {
   await getPool().query(
@@ -119,30 +160,43 @@ export async function recordEvent(id, kind, event, detail = null) {
   );
 }
 
-/** Échec d'une tentative : nouvelle tentative planifiée, ou abandon si `retryAt` est null. */
+/**
+ * Échec d'une tentative : nouvelle tentative planifiée, abandon (`failed`) si `retryAt` est null,
+ * ou isolement (`quarantined`) si l'erreur l'exige : jamais rejouée sans intervention.
+ */
 export async function markFailed(id, kind, error, retryAt) {
-  const message = String(error?.message ?? error).slice(0, 1000);
+  const quarantined = !retryAt && error?.disposition === "quarantine";
+  const status = retryAt ? "pending" : quarantined ? "quarantined" : "failed";
+  const event = retryAt ? "retry_scheduled" : quarantined ? "quarantined" : "failed";
+  const corr = error?.correlationId ? ` · corrélation ${error.correlationId}` : "";
+  const message = `${String(error?.message ?? error)}${corr}`.slice(0, 1000);
+  const code = error?.code ? String(error.code).slice(0, 80) : null;
   await withTransaction(async (client) => {
     await client.query(
       `UPDATE site.contact_operations
-          SET status = $3, last_error = $4, locked_until = NULL,
+          SET status = $3, last_error = $4, last_error_code = $6, locked_until = NULL,
               next_attempt_at = COALESCE($5, next_attempt_at), updated_at = clock_timestamp()
         WHERE submission_id = $1 AND kind = $2`,
-      [id, kind, retryAt ? "pending" : "failed", message, retryAt],
+      [id, kind, status, message, retryAt, code],
     );
     await client.query(
       "INSERT INTO site.contact_events (submission_id, kind, event, detail) VALUES ($1, $2, $3, $4)",
-      [id, kind, retryAt ? "retry_scheduled" : "failed", retryAt ? `${message} — nouvelle tentative le ${retryAt.toISOString()}` : message],
+      [id, kind, event, retryAt ? `${message} — nouvelle tentative le ${retryAt.toISOString()}` : message],
     );
   });
+  return status;
 }
 
-/** Relance manuelle des opérations non abouties d'une demande (ou de toutes). */
+/**
+ * Relance manuelle des opérations non abouties d'une demande (ou de toutes).
+ * Une opération en quarantaine n'est relancée que demande par demande, après correction.
+ */
 export async function requeue(id = null) {
   const { rows } = await getPool().query(
     `UPDATE site.contact_operations
         SET status = 'pending', next_attempt_at = clock_timestamp(), locked_until = NULL, updated_at = clock_timestamp()
-      WHERE status IN ('failed', 'pending') AND ($1::uuid IS NULL OR submission_id = $1)
+      WHERE (status IN ('failed', 'pending') OR (status = 'quarantined' AND $1::uuid IS NOT NULL))
+        AND ($1::uuid IS NULL OR submission_id = $1)
       RETURNING submission_id, kind`,
     [id],
   );
@@ -157,7 +211,7 @@ export async function requeue(id = null) {
 
 export async function operationStatus(id) {
   const { rows } = await getPool().query(
-    `SELECT kind, status, attempts, next_attempt_at, last_error, external_id, completed_at
+    `SELECT kind, status, attempts, next_attempt_at, last_error, last_error_code, external_id, completed_at
        FROM site.contact_operations WHERE submission_id = $1 ORDER BY kind`,
     [id],
   );
@@ -168,7 +222,7 @@ export async function listRecent(limit = 20) {
   const { rows } = await getPool().query(
     `SELECT s.id, s.created_at, s.given_name, s.family_name, s.email, s.subject,
             max(o.status) FILTER (WHERE o.kind = 'email') AS email_status,
-            max(o.status) FILTER (WHERE o.kind = 'crm') AS crm_status,
+            max(o.kind || ':' || o.status) FILTER (WHERE o.kind IN ('crm', 'atlas')) AS crm_status,
             max(o.last_error) FILTER (WHERE o.status <> 'succeeded') AS last_error
        FROM site.contact_submissions s
        JOIN site.contact_operations o ON o.submission_id = s.id

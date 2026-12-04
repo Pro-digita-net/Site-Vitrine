@@ -6,16 +6,18 @@ let pool;
 
 export function getPool() {
   if (!config.databaseUrl) throw new Error("DATABASE_URL non configuré");
-  pool ??= new pg.Pool({
-    connectionString: config.databaseUrl,
-    max: 5,
-    idleTimeoutMillis: 30000,
-    connectionTimeoutMillis: 5000,
-    ssl: config.databaseSsl === "require" ? { rejectUnauthorized: true } : undefined,
-  });
-  // Une connexion au repos coupée (redémarrage de la base) ne doit pas arrêter l'API :
-  // le pool en rouvre une à la requête suivante.
-  pool.on("error", () => {});
+  if (!pool) {
+    pool = new pg.Pool({
+      connectionString: config.databaseUrl,
+      max: 5,
+      idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 5000,
+      ssl: config.databaseSsl === "require" ? { rejectUnauthorized: true } : undefined,
+    });
+    // Une connexion au repos coupée (redémarrage de la base) ne doit pas arrêter l'API :
+    // le pool en rouvre une à la requête suivante. Écouteur posé une seule fois.
+    pool.on("error", () => {});
+  }
   return pool;
 }
 
@@ -53,6 +55,18 @@ export async function migrate(log = console.log) {
       log(`Migration appliquée : ${name}`);
     }
   });
+}
+
+/**
+ * Schéma compatible avec ce code : la file doit accepter l'opération `atlas` (migration 002).
+ * Lecture du catalogue seulement (aucun droit particulier requis). Sans elle, chaque demande serait refusée.
+ */
+export async function schemaReady() {
+  const { rows } = await getPool().query(
+    `SELECT pg_get_constraintdef(c.oid) AS def FROM pg_constraint c
+      WHERE c.conrelid = to_regclass('site.contact_operations') AND c.contype = 'c'`,
+  );
+  return rows.some((r) => r.def.includes("'atlas'"));
 }
 
 export async function closePool() {

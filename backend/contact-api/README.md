@@ -1,4 +1,22 @@
-# API du formulaire de contact
+# Backend Vitrine (formulaire de contact + CMS)
+
+> **LOT 07 (V3)** — ce service est le backend Vitrine indépendant : base dédiée `prodigital_vitrine`,
+> transmission des demandes à **Atlas**, seul destinataire CRM (contrat `atlas-inbound-v1`), CMS servi localement.
+> Voir la section [LOT 07](#lot-07--atlas-et-cms) en fin de fichier.
+>
+> **Décision du 27/11/2026** : Atlas est le CRM cible. `CRM_TARGET` vaut `atlas` par défaut et toute autre valeur
+> (dont `genesis`) empêche le démarrage. **Aucun envoi vers Genesis** : l'adaptateur a été retiré et une ancienne
+> opération `crm` n'est jamais exécutée. Tant que `ATLAS_URL` et la clé `requests.ingest` ne sont pas renseignées,
+> les demandes sont enregistrées, notifiées, et leur transmission Atlas **reste en file** (statut `pending`, aucune
+> tentative consommée) ; elle part seule dès que la clé est présente (fichier relu sans redémarrage).
+> Le démarrage est refusé si la base n'a pas la migration 002 (sinon chaque demande échouerait).
+>
+> **Studio (LOT 08)** : `GET /api/v1/admin/cms/files` (métadonnées des fichiers) et
+> `GET /api/v1/admin/requests[/{id}]` (`requests.read`), `POST /api/v1/admin/requests/{id}/retry` (`requests.retry`) —
+> consultation de la file de livraison, jamais de correction ni de suppression. CORS de `/api/v1/admin` limité à
+> `ADMIN_ALLOWED_ORIGINS` (défaut `https://studio.pro-digital.net`), sans identifiants (jeton Bearer).
+>
+> Les paragraphes ci-dessous décrivent l'historique (Genesis) et ne s'appliquent plus à la transmission CRM.
 
 Service Node (sans framework) appelé par le formulaire du site sur `POST /api/contact-requests`.
 Au clic sur « Envoyer ma demande », il :
@@ -73,3 +91,56 @@ npm run test:e2e    # parcours complet (Docker + dépôt Genesis en local)
 `test:e2e` démarre un PostgreSQL jetable, y applique le schéma `web.contact_requests` et les migrations 015/017 de Genesis, monte le **vrai handler** `server/sales-lead-http.ts` du dépôt Genesis (`GENESIS_REPO`, défaut `C:/GENESIS`), reçoit les e-mails par SMTP authentifié, puis joue : parcours nominal, doubles soumissions, validation, panne Genesis, panne messagerie, jeton invalide, arrêt brutal, relance manuelle, lecture seule, panne de base.
 
 En local avec le site : `node test/e2e.mjs --serve`, puis dans `frontend/` `API_PROXY_TARGET=http://127.0.0.1:58788 npm run dev`.
+
+## LOT 07 — Atlas et CMS
+
+### Demandes → Atlas
+
+- **Contrat** : `POST {ATLAS_URL}/api/v1/inbound/requests`, `Authorization: Bearer <clé requests.ingest>`,
+  `Idempotency-Key: site-vitrine:<id de la demande>`, `X-Request-Id` (corrélation, tracée des deux côtés sans donnée personnelle).
+  Corps construit depuis la ligne immuable : identique à chaque rejeu. Aucun tenant dans le corps.
+- **Livrée** seulement avec un reçu valide (`requestId` identique, `receiptId`, `receivedAt`) enregistré dans
+  `site.delivery_receipts` (immuable), dans la même transaction que le statut.
+- **Échecs** : délai dépassé, réseau, 404, 429, 5xx → rejeu temporisé avec aléa (± 20 %), jamais avant `Retry-After`.
+  400, 403, 409, 422 → `quarantined` (isolée, alerte `crm_delivery_quarantined` dans les journaux).
+  401 → jeton relu une fois (`ATLAS_SERVICE_TOKEN_FILE`), puis quarantaine et alerte.
+  Relance après correction : `npm run ops -- retry <id>` (la relance globale ne touche pas la quarantaine).
+- **Notifications** : e-mail interne et accusé de réception inchangés, opération distincte de la transmission CRM.
+
+### CMS
+
+| Route | Accès |
+| --- | --- |
+| `GET /api/v1/public/cms/{org}/{collection}`, `…/media/{id}` | Public, même contrat que Core : publié et non archivé uniquement |
+| `/api/v1/admin/cms/entries` (liste, création), `/{id}` (lecture, PATCH), `/{id}/preview` | Jeton OIDC + `cms.read` / `cms.write` |
+| `/{id}/publish`, `/unpublish`, `/revisions`, `/revisions/{rev}/restore` | `cms.publish` |
+| `/{id}/archive`, `/unarchive`, `/entries/reorder`, `POST /files`, `/files/{id}/content`, `/audit` | `cms.write` / `cms.read` |
+
+Toute modification exige `If-Match` (version lue, 428 sinon, 412 si dépassée). Publier crée une révision immuable ;
+restaurer crée une nouvelle révision. Un média cité par une entrée n'est ni dépublié ni archivé (409).
+Fichiers : type réel contrôlé (PNG, JPEG, GIF, WebP, AVIF, PDF ; SVG refusé), stockés par SHA-256 dans `MEDIA_DIR`.
+
+### Copie depuis Core
+
+```bash
+CORE_DATABASE_URL=<lecture seule> CORE_FILES_DIR=<copie du volume> npm run cms:import -- --manifest manifeste.json
+npm run cms:import -- --resume      # reprend au dernier lot validé après une interruption
+```
+Identifiants d'origine conservés, empreintes recalculées et comparées, rapprochement des totaux par collection et
+état, références orphelines listées (code 2 s'il reste un écart). Rejouable : copie du delta.
+
+### Mise en service (base dédiée)
+
+```bash
+psql "$URL_ADMIN" -v ON_ERROR_STOP=1 -v owner_pw="'…'" -v app_pw="'…'" -f sql/vitrine-database.sql
+DATABASE_URL="postgresql://vitrine_owner:…@<alias>:5432/prodigital_vitrine" npm run migrate
+psql "postgresql://vitrine_owner:…@<alias>:5432/prodigital_vitrine" -v ON_ERROR_STOP=1 -f sql/site-role-grants.sql
+```
+
+### Tests
+
+```bash
+npm test                  # unitaires (contrat Atlas, matrice des statuts, jetons OIDC, fichiers)
+npm run test:integration  # PostgreSQL jetable, faux Atlas fidèle au contrat, SMTP local, copie Core, CMS, admin
+npm run test:atlas        # recette croisée avec le VRAI récepteur Atlas (ATLAS_REPO, défaut C:/Atlas)
+```

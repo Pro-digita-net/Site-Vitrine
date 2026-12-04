@@ -1,11 +1,13 @@
-// Exécution des opérations d'une demande (e-mail, Genesis), avec relances.
+// Exécution des opérations d'une demande (e-mail, Atlas), avec relances.
+// Atlas est le seul destinataire CRM. Tant qu'il n'est pas raccordé, ses transmissions ne sont pas
+// prises en charge : elles restent en file (statut « pending », aucune tentative consommée).
 // Chaque opération est indépendante : l'échec de l'une ne bloque pas l'autre.
 // Sûr avec plusieurs instances (FOR UPDATE SKIP LOCKED + bail `locked_until`).
 
-import { config } from "./config.js";
+import { atlasConfigured, config } from "./config.js";
 import { sendConfirmation, sendNotification } from "./email.js";
-import { pushToGenesis } from "./genesis.js";
-import { claimDueOperations, getSubmission, markFailed, markSucceeded, recordEvent } from "./store.js";
+import { deliverToAtlas } from "./atlas.js";
+import { claimDueOperations, getSubmission, markDelivered, markFailed, markSucceeded, recordEvent } from "./store.js";
 
 /**
  * Accusé de réception au client, une fois la notification interne enregistrée comme partie
@@ -23,13 +25,21 @@ async function confirmToClient(row) {
 
 const handlers = {
   email: (row) => sendNotification(row),
-  crm: (row) => pushToGenesis(row),
+  // Atlas : réussite uniquement avec un reçu durable validé (enregistré par markDelivered).
+  atlas: (row) => deliverToAtlas(row),
 };
 
-export function nextRetryAt(attempts, retryable = true) {
+/**
+ * Prochaine tentative : temporisation croissante avec aléa (± jitter), jamais avant Retry-After.
+ * null : plus de nouvelle tentative automatique.
+ */
+export function nextRetryAt(attempts, retryable = true, retryAfterSec = null, random = Math.random) {
   const delays = config.worker.backoffSeconds;
   if (!retryable || attempts > delays.length) return null;
-  return new Date(Date.now() + delays[attempts - 1] * 1000);
+  const jitter = Math.min(Math.max(config.worker.jitter || 0, 0), 0.5);
+  const base = delays[attempts - 1] * (1 + jitter * (2 * random() - 1));
+  const seconds = Math.max(base, retryAfterSec ?? 0);
+  return new Date(Date.now() + Math.round(seconds * 1000));
 }
 
 export async function runOperation({ submission_id: id, kind, attempts }, log) {
@@ -41,30 +51,41 @@ export async function runOperation({ submission_id: id, kind, attempts }, log) {
   }
   const handler = handlers[kind];
   if (!handler) {
-    const error = new Error(`Opération « ${kind} » inconnue : seuls email et crm sont prévus.`);
+    const error = new Error(`Opération « ${kind} » non exécutable : seules email et atlas sont prévues (Genesis n'est plus un destinataire).`);
     error.retryable = false;
     await markFailed(id, kind, error, null);
     log.warn?.({ id, kind }, "Opération abandonnée : type inconnu");
     return;
   }
   try {
-    const externalId = await handler(row);
-    await markSucceeded(id, kind, externalId ?? null);
-    log.info?.({ id, kind, attempts, externalId }, "Opération réussie");
+    const result = await handler(row);
+    if (kind === "atlas") {
+      await markDelivered(id, kind, result);
+      log.info?.({ id, kind, attempts, receiptId: result.receiptId, correlationId: result.correlationId, status: result.status }, "Demande livrée à Atlas (reçu durable)");
+    } else {
+      await markSucceeded(id, kind, result ?? null);
+      log.info?.({ id, kind, attempts, externalId: result }, "Opération réussie");
+    }
     // Après le marquage « succeeded » : un arrêt brutal ici ne renvoie jamais la notification.
     if (kind === "email") await confirmToClient(row);
   } catch (error) {
-    const retryAt = nextRetryAt(attempts, error?.retryable !== false);
-    await markFailed(id, kind, error, retryAt);
-    log.warn?.({ id, kind, attempts, error: error?.message, retryAt }, retryAt ? "Opération en échec, relance planifiée" : "Opération abandonnée");
+    const retryAt = nextRetryAt(attempts, error?.retryable !== false, error?.retryAfterSec ?? null);
+    const status = await markFailed(id, kind, error, retryAt);
+    const data = { id, kind, attempts, code: error?.code, status: error?.status, correlationId: error?.correlationId, retryAt };
+    if (status === "quarantined") log.error?.({ ...data, alert: "crm_delivery_quarantined" }, "ALERTE : demande isolée, intervention requise");
+    else if (status === "failed") log.error?.({ ...data, alert: "operation_abandoned" }, "ALERTE : opération abandonnée après toutes les tentatives");
+    else log.warn?.(data, "Opération en échec, relance planifiée");
   }
 }
+
+/** Types d'opérations exécutables maintenant : Atlas seulement s'il est raccordé. */
+export const runnableKinds = () => (atlasConfigured() ? ["email", "atlas"] : ["email"]);
 
 /** Traite tout ce qui est dû ; renvoie le nombre d'opérations exécutées. */
 export async function drain(log = console) {
   let total = 0;
   for (;;) {
-    const due = await claimDueOperations(10, config.worker.leaseMs);
+    const due = await claimDueOperations(10, config.worker.leaseMs, runnableKinds());
     if (!due.length) return total;
     await Promise.all(due.map((op) => runOperation(op, log)));
     total += due.length;

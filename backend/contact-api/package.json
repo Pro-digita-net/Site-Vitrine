@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "API du formulaire de contact ProDigital : enregistrement, notification e-mail et transmission à Genesis CRM.",
+  "description": "Backend Vitrine ProDigital : demandes de contact (file durable vers Atlas, e-mails) et CMS du site (lecture publique, administration OIDC).",
   "engines": {
     "node": ">=22"
   },
@@ -11,8 +11,10 @@
     "start": "node src/index.js",
     "migrate": "node src/cli.js migrate",
     "ops": "node src/cli.js",
-    "test": "node --test test/unit.test.js",
-    "test:e2e": "node test/e2e.mjs"
+    "test": "node --test test/unit.test.js test/lot07.test.js",
+    "test:integration": "node test/integration.mjs",
+    "test:atlas": "node test/run-atlas-cross.mjs",
+    "cms:import": "node src/cli.js cms-import"
   },
   "dependencies": {
     "nodemailer": "10.3.1",

@@ -26,12 +26,16 @@ COPY frontend/scripts/prerender.mjs ./scripts/prerender.mjs
 # Contenu du site et définition du formulaire : les mêmes fichiers que l'API.
 COPY shared /app/shared
 RUN npm run build
+COPY frontend/nginx/default.conf /tmp/contact-template.conf
+ARG CONTACT_BACKEND_HOST=api
+RUN case "$CONTACT_BACKEND_HOST" in api|pd-vitrine-backend) ;; *) exit 1 ;; esac \
+    && sed "s/http:\/\/api:8788/http:\/\/$CONTACT_BACKEND_HOST:8788/" /tmp/contact-template.conf > /tmp/contact.conf
 
 # --- 2. Runtime ---------------------------------------------------------------
 # Image Nginx officielle non-root (uid 101), écoute sur 8080.
 FROM nginxinc/nginx-unprivileged:${NGINX_VERSION}-alpine AS runtime
 
-COPY --chown=root:root frontend/nginx/default.conf /etc/nginx/conf.d/default.conf
+COPY --from=build --chown=root:root /tmp/contact.conf /etc/nginx/conf.d/default.conf
 COPY --chown=root:root frontend/nginx/security-headers.conf /etc/nginx/security-headers.conf
 COPY --from=build --chown=root:root /app/frontend/dist /usr/share/nginx/html
 

@@ -1,0 +1,77 @@
+services:
+  pd-vitrine-backend:
+    build:
+      context: .
+      dockerfile: backend/contact-api/Dockerfile
+      args:
+        NODE_VERSION: ${NODE_VERSION:-22}
+    restart: unless-stopped
+    expose:
+      - "8788"
+    environment:
+      PORT: "8788"
+      # Obligatoire : base dédiée prodigital_vitrine (rôle runtime `site_vitrine`, schémas `site` et `cms`).
+      # DATABASE_URL ou DATABASE_URL_FILE (secret monté). Les migrations sont appliquées avec le rôle propriétaire.
+      DATABASE_URL: ${DATABASE_URL:-}
+      DATABASE_URL_FILE: ${DATABASE_URL_FILE:-}
+      DATABASE_SSL: ${DATABASE_SSL:-}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-https://pro-digital.net,https://www.pro-digital.net}
+      PUBLIC_SITE_URL: ${PUBLIC_SITE_URL:-https://pro-digital.net}
+      # Récepteur CRM des nouvelles demandes : Atlas uniquement (Genesis n'est plus un destinataire).
+      # Sans ATLAS_URL + clé, les demandes sont enregistrées et restent en file jusqu'au raccordement.
+      CRM_TARGET: ${CRM_TARGET:-atlas}
+      # Atlas CRM — contrat atlas-inbound-v1 ; clé de portée requests.ingest (ou fichier monté *_FILE).
+      ATLAS_URL: ${ATLAS_URL:-}
+      ATLAS_SERVICE_TOKEN: ${ATLAS_SERVICE_TOKEN:-}
+      ATLAS_SERVICE_TOKEN_FILE: ${ATLAS_SERVICE_TOKEN_FILE:-}
+      ATLAS_PLAIN_HTTP_HOSTS: ${ATLAS_PLAIN_HTTP_HOSTS:-}
+      ATLAS_TIMEOUT_MS: ${ATLAS_TIMEOUT_MS:-12000}
+      # Notification e-mail.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-465}
+      SMTP_SECURITY: ${SMTP_SECURITY:-ssl}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      CONTACT_NOTIFY_TO: ${CONTACT_NOTIFY_TO:-contact@pro-digital.net}
+      # CMS : organisation servie, volume des médias, administration protégée par OIDC (fermée sans émetteur).
+      CMS_ORGANIZATION: ${CMS_ORGANIZATION:-prodigital}
+      # Origines navigateur autorisées sur /api/v1/admin (Studio › Site Manager). Jeton Bearer, sans cookie.
+      ADMIN_ALLOWED_ORIGINS: ${ADMIN_ALLOWED_ORIGINS:-https://studio.pro-digital.net}
+      MEDIA_DIR: /data/media
+      MEDIA_MAX_BYTES: ${MEDIA_MAX_BYTES:-10485760}
+      ADMIN_OIDC_ISSUER: ${ADMIN_OIDC_ISSUER:-}
+      ADMIN_OIDC_AUDIENCE: ${ADMIN_OIDC_AUDIENCE:-}
+      ADMIN_OIDC_JWKS_URL: ${ADMIN_OIDC_JWKS_URL:-}
+      ADMIN_OIDC_ORG_CLAIM: ${ADMIN_OIDC_ORG_CLAIM:-organization}
+    volumes:
+      - media:/data/media
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8788/api/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    networks: [application, database, outbound]
+
+volumes:
+  media:
+    name: ${PD_VITRINE_MEDIA_VOLUME:-pd-vitrine-media}
+
+networks:
+  application:
+    external: true
+    name: pd-vitrine-app
+  database:
+    external: true
+    name: pd-vitrine-db
+  outbound:
+    external: true
+    name: pd-vitrine-sortie

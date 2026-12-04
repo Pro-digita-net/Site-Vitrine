@@ -3,9 +3,7 @@ import { test } from "node:test";
 import { getContactQuestions, subjectGroups } from "../../../shared/contactQuestions.js";
 import { explainStorageFailure, validationSummary } from "../src/app.js";
 import { confirmationHtml, confirmationRows, confirmationSubject, confirmationText, explainSmtpFailure, notificationHtml, notificationRows, notificationSubject, notificationText } from "../src/email.js";
-import { genesisIdempotencyKey, genesisPayload } from "../src/genesis.js";
 import { naturalKey, parseSubmission, requestHash, ValidationError } from "../src/submission.js";
-import { genesisComment } from "../src/summary.js";
 import { nextRetryAt } from "../src/worker.js";
 
 const base = {
@@ -50,24 +48,6 @@ test("les empreintes distinguent contenu et doublon naturel", () => {
   const b = parseSubmission({ ...base, answers: { ...base.answers, budget: "Plus de 10 000 €" } });
   assert.notEqual(requestHash(a), requestHash(b));
   assert.equal(naturalKey(a), naturalKey(b));
-});
-
-test("le récapitulatif Genesis reprend toutes les informations et reste sous 8 000 caractères", () => {
-  const row = stored();
-  const comment = genesisComment(row);
-  for (const expected of ["Camille Nova", "camille.nova@example.com", "Atelier Nova", "Expertise : Création web", "Budget envisagé : De 1 000 à 3 000 €", "Échéance souhaitée : Dès que possible", "Je souhaite un site", row.id, "Lecture seule"]) {
-    assert.ok(comment.includes(expected), expected);
-  }
-  const long = stored({ ...base, message: "x".repeat(5000), answers: { ...base.answers, goal: "y".repeat(400), features: "z".repeat(400), existingSite: "w".repeat(400) } });
-  assert.ok(genesisComment({ ...long, company: "c".repeat(150) }).length <= 8000);
-});
-
-test("le corps Genesis est déterministe et porte le budget", () => {
-  const row = stored();
-  assert.deepEqual(genesisPayload(row), genesisPayload(row));
-  assert.equal(genesisPayload(row).budget_band, "De 1 000 à 3 000 €");
-  assert.equal(genesisPayload(row).source, "site_web");
-  assert.equal(genesisIdempotencyKey(row), `site-vitrine:${row.id}`);
 });
 
 test("l'e-mail suit le modèle et échappe le contenu du client", () => {

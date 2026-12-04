@@ -1,6 +1,9 @@
 import http from "node:http";
+import { ADMIN_HEADERS, handleAdmin, handlePublic } from "./cms.js";
+import { handleRequestsAdmin } from "./requests-admin.js";
 import { config } from "./config.js";
 import { getPool } from "./db.js";
+import { HttpError, readJson as readJsonBody, send } from "./http.js";
 import { ConflictError, createSubmission } from "./store.js";
 import { isValidIdempotencyKey, parseSubmission, ValidationError } from "./submission.js";
 
@@ -13,39 +16,7 @@ export const log = {
   error: (data, msg) => console.error(JSON.stringify({ level: "error", time: new Date().toISOString(), msg, ...data })),
 };
 
-function send(res, status, body, headers = {}) {
-  res.writeHead(status, {
-    "Content-Type": "application/json; charset=utf-8",
-    "Cache-Control": "no-store",
-    "X-Content-Type-Options": "nosniff",
-    ...headers,
-  });
-  res.end(JSON.stringify(body));
-}
-
-function readJson(req) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    let size = 0;
-    req.on("data", (chunk) => {
-      size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
-        reject(Object.assign(new Error("too_large"), { status: 413 }));
-        req.destroy();
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on("end", () => {
-      try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"));
-      } catch {
-        reject(Object.assign(new Error("invalid_json"), { status: 400 }));
-      }
-    });
-    req.on("error", reject);
-  });
-}
+const readJson = (req) => readJsonBody(req, MAX_BODY_BYTES);
 
 function clientIp(req) {
   if (config.trustProxy) {
@@ -192,20 +163,55 @@ export function createApp({ worker } = {}) {
         }
         return await handleSubmit(req, res, worker);
       }
+      // Administration appelée par Studio (autre origine) : CORS restreint, jamais avec identifiants.
+      if (url.pathname.startsWith("/api/v1/admin/")) {
+        const origin = req.headers.origin;
+        const allowed = typeof origin === "string" && config.adminAllowedOrigins.includes(origin);
+        if (allowed) {
+          res.setHeader("Access-Control-Allow-Origin", origin);
+          res.setHeader("Access-Control-Expose-Headers", "ETag, X-Request-Id");
+        }
+        res.setHeader("Vary", "Origin");
+        if (req.method === "OPTIONS") {
+          if (!allowed) return send(res, 403, { error: "origin", message: "Origine non autorisée." }, ADMIN_HEADERS);
+          res.writeHead(204, {
+            "Access-Control-Allow-Origin": origin,
+            "Access-Control-Allow-Methods": "GET, POST, PATCH, OPTIONS",
+            "Access-Control-Allow-Headers": "Authorization, Content-Type, If-Match, X-File-Name, X-Request-Id",
+            "Access-Control-Max-Age": "600",
+            Vary: "Origin",
+            ...ADMIN_HEADERS,
+          });
+          return res.end();
+        }
+      }
+      // CMS : lecture publique des contenus publiés, puis administration protégée.
+      if (await handlePublic(req, res, url)) return;
+      if (await handleRequestsAdmin(req, res, url)) return;
+      if (await handleAdmin(req, res, url)) return;
       return send(res, 404, {
         error: "not_found",
         message: `Adresse introuvable : ${req.method || "requête"} ${clip(url.pathname, 160)} ne correspond à aucune route du service de contact.`,
       });
     } catch (error) {
+      if (error instanceof HttpError) {
+        if (error.status >= 500) log.warn({ code: error.code, path: clip(url.pathname, 160) }, "Requête refusée (service dépendant indisponible)");
+        return send(res, error.status, { error: error.code, message: error.message }, error.headers);
+      }
       if (error instanceof ValidationError) {
         return send(res, 400, { error: "validation", message: validationSummary(error.errors), errors: error.errors });
       }
       if (error instanceof ConflictError) return send(res, 409, { error: "conflict", message: error.message });
+      const isCms = url.pathname.startsWith("/api/v1/");
       if (error?.status === 413) {
-        return send(res, 413, { error: "too_large", message: `La demande dépasse ${MAX_BODY_BYTES / 1024} Ko et a été refusée avant l’enregistrement.` });
+        return send(res, 413, { error: "too_large", message: isCms ? "Contenu trop volumineux : refusé." : `La demande dépasse ${MAX_BODY_BYTES / 1024} Ko et a été refusée avant l’enregistrement.` });
       }
       if (error?.status === 400) {
-        return send(res, 400, { error: "invalid_json", message: "Le corps envoyé n’est pas un JSON valide. La demande n’a pas été enregistrée." });
+        return send(res, 400, { error: "invalid_json", message: isCms ? "Le corps envoyé n’est pas un JSON valide." : "Le corps envoyé n’est pas un JSON valide. La demande n’a pas été enregistrée." });
+      }
+      if (isCms) {
+        log.error({ error: error?.message, code: error?.code, path: clip(url.pathname, 160) }, "Erreur du CMS");
+        return send(res, 503, { error: "unavailable", message: "Service momentanément indisponible." });
       }
       const code = String(error?.code ?? "");
       if (["ECONNRESET", "EPIPE", "ECONNABORTED"].includes(code)) {

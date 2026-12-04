@@ -17,6 +17,9 @@ COPY backend/contact-api/assets ./assets
 # Sujets et champs complémentaires : la même définition que le formulaire du site.
 COPY shared/package.json shared/contactQuestions.js shared/data.js shared/cmsCatalog.js /app/shared/
 
+# Volume des médias du CMS (MEDIA_DIR) : un volume nommé monté ici hérite de ce propriétaire.
+RUN mkdir -p /data/media && chown node:node /data/media
+
 USER node
 EXPOSE 8788
 

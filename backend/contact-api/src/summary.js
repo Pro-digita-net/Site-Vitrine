@@ -2,7 +2,6 @@
 // commentaire (lecture seule) transmis à Genesis CRM. Construit uniquement à
 // partir de la ligne enregistrée en base, donc identique à chaque relance.
 
-const GENESIS_MESSAGE_MAX = 8000;
 
 const parisDate = (value) =>
   new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeStyle: "short", timeZone: "Europe/Paris" }).format(new Date(value));
@@ -32,16 +31,4 @@ export function summaryLines(row) {
 
 export function summaryText(row) {
   return summaryLines(row).join("\n");
-}
-
-/** Commentaire Genesis : récapitulatif complet, borné à la limite de l'API (8 000 caractères). */
-export function genesisComment(row) {
-  const text = [
-    ...summaryLines(row),
-    "",
-    "— Récapitulatif d’origine transmis automatiquement par le site. Lecture seule.",
-  ].join("\n");
-  if (text.length <= GENESIS_MESSAGE_MAX) return text;
-  const note = `\n[… récapitulatif tronqué, version complète : demande ${row.id} dans la base du site]`;
-  return text.slice(0, GENESIS_MESSAGE_MAX - note.length) + note;
 }
