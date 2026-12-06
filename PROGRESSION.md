@@ -223,3 +223,11 @@ Création docker-compose.frontend.yml et docker-compose.backend.yml. frontend/Do
 - BLOQUANT FRONTEND : Coolify 4.7.10 refuse docker-compose.frontend.yml : « Invalid Docker Compose network name field "${PD_PROXY_NETWORK:?Réseau du proxy Coolify requis}" » (seule la forme ${VAR:-défaut} est acceptée). Correctif source à décider/pousser par Yanis (ex. 
 ame: ${PD_PROXY_NETWORK:-coolify}), puis redéploiement du frontend. Frontend, en-têtes/CSP et parcours via nginx : non testés.
 - Site public, app 7, domaines : inchangés. Preuves : /opt/prodigital/prod-prep/evidence/vitrine-candidat-20261204.txt
+## [V3-VITRINE-CANDIDAT-20261206-1610] Frontend candidat déployé et recette (sans bascule publique)
+- 16:10 (Europe/Paris) — GitHub main = 0225635cacd1594058d4f51306e05d9300815ef4 (06/12 15:01:35Z) ; docker-compose.frontend.yml contient 
+ame: ${PD_PROXY_NETWORK:-coolify} ; le commit ne touche que ce fichier et PROGRESSION.md.
+- Coolify : app 20 « Vitrine frontend » déployée sur 0225635 (aucun domaine) ; app 12 « Vitrine backend » repointée sur 0225635 et redéployée (code backend inchangé). App 7 (74c75d9), domaines publics, Core : intacts.
+- Recette : frontend et backend healthy, 0 redémarrage, aucun port publié, proxy hors des réseaux pd-*, nginx 1.28.2 OK, /healthz 200, relais /api/ vers le backend 200, CMS public 200 (catalogue vide), média inconnu 404, admin fermée 503, CSP et en-têtes de sécurité présents. HSTS (max-age=31536000) présent sur les pages, absent des réponses /api/.
+- Formulaire : un seul envoi TEST-RECETTE via le frontend (201), e-mail de notification réussi (contact@pro-digital.net, 1 tentative), opération Atlas en attente (aucune URL ni clé, 0 tentative). Base prodigital_vitrine : 2 demandes TEST-RECETTE au total (04/12 et 06/12).
+- Non testé : affichage navigateur du CMS (aucun navigateur sur le VPS ; vérifié : route CMS et origine dans le bundle, relais OK) ; envoi de média (administration fermée, nécessite Keycloak/OIDC). Import CMS, rôle Core, organisation Atlas, bascule publique : non faits, en attente de GO.
+- Preuves : /opt/prodigital/prod-prep/evidence/vitrine-candidat-recette-20261206.txt
