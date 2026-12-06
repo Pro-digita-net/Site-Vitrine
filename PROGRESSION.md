@@ -215,3 +215,11 @@ Création docker-compose.frontend.yml et docker-compose.backend.yml. frontend/Do
 - Vérification en lecture seule à 18:55 (Paris) : `main` sur GitHub = `74c75d9` (17/11), branche `dev` = `9b89886`, aucune autre branche. Le dépôt local est identique (`main` = `origin/main` = `74c75d9`, aucun nouveau commit). Les 35 fichiers du LOT 07 (16 modifiés, 17 nouveaux, 2 supprimés) sont toujours non commités.
 - **Arrêt volontaire** : sans le code LOT 07 sur GitHub, Coolify ne peut construire ni `docker-compose.backend.yml` ni `docker-compose.frontend.yml`. Aucune ressource n'a été créée ou modifiée. App 7, app 12, domaines publics et `vitrine-postgres` sont inchangés.
 - Reprise : commit puis push dans GitHub Desktop sur `main` (liste dans le rapport précédent), puis vérification du SHA par Tech.
+
+## [V3-VITRINE-CANDIDAT-20261204-1905] Candidat préparé et testé côté serveur (sans bascule publique)
+- 19:05 (Europe/Paris) — GitHub main = b49f7c833ae8d598527284ab7378705067590058 (17:55:24Z), identique au dépôt local ; LOT 07 présent ; dev = 9b89886.
+- Coolify : app 12 réaffectée en « Vitrine backend » (Compose docker-compose.backend.yml, commit épinglé b49f7c8, aucun domaine, base dédiée vitrine-postgres / prodigital_vitrine, rôle site_vitrine, DATABASE_URL en variable secrète ; plus aucun lien avec la base Core ni sa file) ; app 20 « Vitrine frontend » créée, aucun domaine.
+- Backend : déployé, healthy, 0 redémarrage, aucun port publié, proxy hors de pd-vitrine-db. Migrations 001-003 appliquées. Recette interne OK : /api/health 200, CMS public 200 (vide), admin fermée (503), refus origine 403 / format 415 / clé 400 / honeypot 400 / validation 400, TEST-RECETTE unique : 201, rejeu 200 (doublon évité), e-mail envoyé à contact@pro-digital.net, Atlas = pending (aucune URL, aucune clé).
+- BLOQUANT FRONTEND : Coolify 4.7.10 refuse docker-compose.frontend.yml : « Invalid Docker Compose network name field "${PD_PROXY_NETWORK:?Réseau du proxy Coolify requis}" » (seule la forme ${VAR:-défaut} est acceptée). Correctif source à décider/pousser par Yanis (ex. 
+ame: ${PD_PROXY_NETWORK:-coolify}), puis redéploiement du frontend. Frontend, en-têtes/CSP et parcours via nginx : non testés.
+- Site public, app 7, domaines : inchangés. Preuves : /opt/prodigital/prod-prep/evidence/vitrine-candidat-20261204.txt

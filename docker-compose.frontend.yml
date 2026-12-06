@@ -32,7 +32,7 @@ services:
 networks:
   edge:
     external: true
-    name: ${PD_PROXY_NETWORK:?Réseau du proxy Coolify requis}
+    name: ${PD_PROXY_NETWORK:-coolify}
   application:
     external: true
     name: pd-vitrine-app
