@@ -7,6 +7,20 @@
 import { createPublicKey, verify as verifySignature } from "node:crypto";
 import { config } from "./config.js";
 import { HttpError } from "./http.js";
+import { features, getPool } from "./db.js";
+
+// Nom affiché des auteurs : mémorisé au plus une fois toutes les 10 minutes par compte (migration 004).
+const seen = new Map();
+async function rememberActor(actor, profile) {
+  if (Date.now() - (seen.get(actor) ?? 0) < 600000) return;
+  seen.set(actor, Date.now());
+  if (!(await features()).actors) return;
+  await getPool().query(
+    `INSERT INTO cms.actors (actor, name, email) VALUES ($1, NULLIF($2, ''), NULLIF($3, ''))
+     ON CONFLICT (actor) DO UPDATE SET name = EXCLUDED.name, email = EXCLUDED.email, last_seen_at = clock_timestamp()`,
+    [actor, profile.name, profile.email],
+  );
+}
 
 export const PERMISSIONS = ["cms.read", "cms.write", "cms.publish", "requests.read", "requests.retry"];
 const SIGNATURE = {
@@ -132,7 +146,12 @@ export async function authenticate(req) {
   const org = claims[config.oidc.organizationClaim];
   const orgs = Array.isArray(org) ? org : [org];
   if (!orgs.includes(config.cms.organization)) throw new HttpError(403, "organization", "Organisation non autorisée pour ce jeton.");
-  return { actor: `${claims.iss}#${claims.sub}`.slice(0, 300), permissions: permissionsOf(claims) };
+  const label = (v) => (typeof v === "string" ? v.slice(0, 200) : "");
+  const actor = `${claims.iss}#${claims.sub}`.slice(0, 300);
+  // Affichage seulement (jamais écrit dans l'audit) : nom et e-mail du compte connecté.
+  const profile = { name: label(claims.name) || label(claims.preferred_username), email: label(claims.email) };
+  rememberActor(actor, profile).catch(() => {});
+  return { actor, permissions: permissionsOf(claims), profile };
 }
 
 export function requirePermission(identity, ...needed) {

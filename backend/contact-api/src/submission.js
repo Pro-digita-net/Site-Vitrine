@@ -3,7 +3,7 @@
 // module déjà utilisé par le formulaire du site.
 
 import { createHash } from "node:crypto";
-import { getContactQuestions, subjectGroupLabel } from "../../../shared/contactQuestions.js";
+import { resolveContactQuestions, subjectGroupLabel } from "../../../shared/contactQuestions.js";
 
 const LIMITS = { name: 80, email: 254, company: 150, message: 5000, answer: 400 };
 const EMAIL_RE = /^[^\s@<>"(),;:]+@[^\s@<>"(),;:]+\.[^\s@<>"(),;:]{2,}$/;
@@ -33,7 +33,7 @@ export function isValidIdempotencyKey(value) {
  * @returns {{ given_name, family_name, email, company, subject, subject_group, details, message }}
  * @throws {ValidationError}
  */
-export function parseSubmission(body) {
+export function parseSubmission(body, catalog = null) {
   const input = body && typeof body === "object" && !Array.isArray(body) ? body : {};
   const errors = [];
   const fail = (field, message) => errors.push({ field, message });
@@ -60,7 +60,8 @@ export function parseSubmission(body) {
   // Seuls les champs du sujet choisi sont retenus, dans l'ordre du formulaire.
   const answers = input.answers && typeof input.answers === "object" && !Array.isArray(input.answers) ? input.answers : {};
   const details = [];
-  for (const field of getContactQuestions(subject).fields) {
+  // Mêmes questions que celles affichées par le site : publiées dans l'administration, sinon intégrées.
+  for (const field of resolveContactQuestions(subject, catalog ?? undefined).fields) {
     const value = line(answers[field.id]);
     if (!value) {
       if (field.required) fail(`answers.${field.id}`, `Merci de renseigner « ${field.label} ».`);
@@ -78,7 +79,7 @@ export function parseSubmission(body) {
     email,
     company: company || null,
     subject,
-    subject_group: subjectGroupLabel(subject),
+    subject_group: subjectGroupLabel(subject, catalog ?? undefined),
     details,
     message,
   };

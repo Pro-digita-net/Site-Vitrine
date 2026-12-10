@@ -21,3 +21,15 @@ GRANT SELECT, INSERT ON cms.audit TO site_vitrine;
 GRANT SELECT, INSERT, UPDATE ON cms.import_runs TO site_vitrine;
 GRANT SELECT, INSERT ON cms.import_files TO site_vitrine;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA site, cms TO site_vitrine;
+
+-- Migration 004 : auteurs, statistiques (ajout seul, aucune suppression), audits SEO.
+DO $$ BEGIN
+  IF to_regclass('cms.actors') IS NOT NULL THEN
+    GRANT SELECT, INSERT, UPDATE ON cms.actors TO site_vitrine;
+    GRANT USAGE ON SCHEMA analytics, seo TO site_vitrine;
+    GRANT SELECT, INSERT ON analytics.events TO site_vitrine;
+    GRANT SELECT, INSERT, UPDATE ON analytics.rejections TO site_vitrine;
+    GRANT SELECT, INSERT, UPDATE ON seo.audits TO site_vitrine;
+    GRANT SELECT, INSERT ON seo.audit_pages TO site_vitrine;
+  END IF;
+END $$;

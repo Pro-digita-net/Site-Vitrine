@@ -1,0 +1,58 @@
+# Surcharge LOCALE (jamais lue par Coolify) : branche les services de docker-compose.backend.yml et
+# docker-compose.frontend.yml — les fichiers déployés — sur les vraies données du VPS.
+# Utilisée par `npm run dev` (avec docker-compose.dev.yml) et `npm run dev:prod` (images de production).
+#
+# Différences avec la production, toutes de configuration :
+#   - vps-link : tunnel SSH vers PostgreSQL, sous le même alias d'hôte qu'en production ;
+#   - DATABASE_URL lue depuis .local/secrets/database-url (non versionné, `npm run dev:secrets`) ;
+#   - WORKER_ENABLED=false : e-mails et transmissions Atlas restent faits par la production, une seule fois ;
+#   - ANALYTICS_COLLECT=false : les visites locales ne sont jamais comptées dans les statistiques ;
+#   - http://localhost:8088 ajouté aux origines autorisées du formulaire ;
+#   - port 127.0.0.1:8088 publié (en production, seul le proxy Coolify joint le conteneur).
+services:
+  vps-link:
+    # Image construite par scripts/dev.mjs (docker build scripts/dev/vps-link).
+    image: pd-vitrine-vps-link:local
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      PD_VPS_HOST: ${PD_VPS_HOST:?PD_VPS_HOST requis (npm run dev le renseigne)}
+      PD_VPS_USER: ${PD_VPS_USER:-root}
+      PD_DB_ALIAS: ${PD_DB_ALIAS:?PD_DB_ALIAS requis}
+      PD_DB_NETWORK: ${PD_DB_NETWORK:-pd-vitrine-db}
+      PD_MEDIA_SYNC: ${PD_MEDIA_SYNC:-on}
+    volumes:
+      - ${PD_SSH_KEY:?PD_SSH_KEY requis}:/keys/id:ro
+      - ${PD_SSH_KNOWN_HOSTS:?PD_SSH_KNOWN_HOSTS requis}:/keys/known_hosts:ro
+      - media:/media
+    networks:
+      database:
+        aliases:
+          - ${PD_DB_ALIAS}
+      outbound: {}
+
+  pd-vitrine-backend:
+    depends_on:
+      vps-link:
+        condition: service_healthy
+    environment:
+      DATABASE_URL_FILE: /run/secrets/database-url
+      WORKER_ENABLED: "false"
+      # Les consultations locales ne faussent pas les statistiques du site public.
+      ANALYTICS_COLLECT: "false"
+      # Audit SEO : le site public par défaut, ou le site local servi par ce Compose (images de production).
+      SEO_AUDIT_ORIGINS: http://site:8080
+      ALLOWED_ORIGINS: https://pro-digital.net,https://www.pro-digital.net,http://localhost:${PD_LOCAL_PORT:-8088}
+      ADMIN_OIDC_ISSUER: ${ADMIN_OIDC_ISSUER:-}
+      ADMIN_OIDC_AUDIENCE: ${ADMIN_OIDC_AUDIENCE:-}
+      ADMIN_OIDC_CLIENT_ID: ${ADMIN_OIDC_CLIENT_ID:-}
+    secrets:
+      - database-url
+
+  site:
+    ports:
+      - "127.0.0.1:${PD_LOCAL_PORT:-8088}:8080"
+
+secrets:
+  database-url:
+    file: ./.local/secrets/database-url

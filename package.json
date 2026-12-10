@@ -1,0 +1,18 @@
+{
+  "name": "prodigital-vitrine",
+  "private": true,
+  "description": "Site vitrine ProDigital : orchestration locale (Docker Compose, mêmes fichiers que Coolify) et tests.",
+  "scripts": {
+    "dev": "node scripts/dev.mjs dev",
+    "dev:prod": "node scripts/dev.mjs prod",
+    "dev:down": "node scripts/dev.mjs down",
+    "dev:logs": "node scripts/dev.mjs logs",
+    "dev:secrets": "node scripts/dev.mjs secrets",
+    "build": "npm --prefix frontend run build && npm --prefix frontend run build:ssr",
+    "test": "npm --prefix backend/contact-api test && node shared/test-cms-catalog.mjs && node shared/test-contact.mjs && node shared/test-site-content.mjs",
+    "smoke": "node scripts/smoke.mjs http://localhost:8088",
+    "db:migrate:prod": "node scripts/prod-migrate.mjs",
+    "test:e2e": "npm run build && npm --prefix backend/contact-api run test:admin",
+    "test:migrate": "npm --prefix backend/contact-api run test:migrate"
+  }
+}

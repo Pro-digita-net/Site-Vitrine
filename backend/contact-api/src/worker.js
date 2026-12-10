@@ -7,6 +7,7 @@
 import { atlasConfigured, config } from "./config.js";
 import { sendConfirmation, sendNotification } from "./email.js";
 import { deliverToAtlas } from "./atlas.js";
+import { formSettings } from "./site-content.js";
 import { claimDueOperations, getSubmission, markDelivered, markFailed, markSucceeded, recordEvent } from "./store.js";
 
 /**
@@ -15,6 +16,10 @@ import { claimDueOperations, getSubmission, markDelivered, markFailed, markSucce
  * jamais en cause la notification ni la demande.
  */
 async function confirmToClient(row) {
+  if (!(await formSettings().catch(() => ({ acknowledgement: true }))).acknowledgement) {
+    await recordEvent(row.id, "email", "confirmation_disabled", "Accusé de réception désactivé dans l'administration").catch(() => {});
+    return;
+  }
   try {
     const messageId = await sendConfirmation(row);
     await recordEvent(row.id, "email", "confirmation_sent", messageId);

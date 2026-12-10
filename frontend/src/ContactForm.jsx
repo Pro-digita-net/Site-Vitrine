@@ -9,7 +9,9 @@ import {
   topicItems,
   topicOf,
 } from "../../shared/contactQuestions.js";
-import { useCatalog } from "./cms.jsx";
+import { useCatalog, useSite } from "./cms.jsx";
+import { track } from "./tracking.js";
+import { rich } from "./rich.jsx";
 
 const ENDPOINT = "/api/contact-requests";
 const EMPTY = { given_name: "", family_name: "", email: "", company: "", subject: "", message: "" };
@@ -122,8 +124,18 @@ function Question({ field, value, onChange, disabled, hideOptionalTag = false, w
   );
 }
 
+/** Introduction : l'astérisque est rendu comme dans la version d'origine (marque des champs obligatoires). */
+function formIntro(text) {
+  const parts = String(text).split("*");
+  return parts.flatMap((part, i) => (i < parts.length - 1 ? [part, <span key={i} className="required">*</span>] : [part]));
+}
+
 export default function ContactForm({ initialSubject = "" }) {
   const catalog = useCatalog();
+  const site = useSite().sections;
+  const formText = site.form;
+  const started = useRef(false);
+  const markStarted = () => { if (!started.current) { started.current = true; track("form_start"); } };
   const knownInitial = isKnownSubject(initialSubject, catalog) ? initialSubject : "";
   const [form, setForm] = useState({ ...EMPTY, subject: knownInitial });
   // Premier choix (expertise, « Formations », « Logiciels »…) ; `form.subject` reste le sujet précis.
@@ -147,7 +159,7 @@ export default function ContactForm({ initialSubject = "" }) {
   const optionalFields = schema.fields.filter(field => !field.required);
   const sending = status === "sending";
   const message = buildContactMessage(form, answers, catalog);
-  const emailHref = `mailto:${contactEmail}?subject=${encodeURIComponent(`Projet ProDigital — ${form.subject || "Premier échange"}`)}&body=${encodeURIComponent(message)}`;
+  const emailHref = `mailto:${site.company.email}?subject=${encodeURIComponent(`Projet ProDigital — ${form.subject || "Premier échange"}`)}&body=${encodeURIComponent(message)}`;
 
   const edited = () => {
     keyRef.current = newKey();
@@ -202,6 +214,7 @@ export default function ContactForm({ initialSubject = "" }) {
       if ((response.status === 201 || response.status === 200) && data.id) {
         setReceipt({ id: data.id, email: form.email.trim(), name: form.given_name.trim() });
         setStatus("sent");
+        track("form_submit", { label: form.subject.slice(0, 80) });
       } else if ((response.status === 201 || response.status === 200) && !data.id) {
         setFeedback({
           message: `Le service a répondu HTTP ${response.status} sans référence de demande. L’enregistrement n’est pas confirmé.`,
@@ -216,6 +229,7 @@ export default function ContactForm({ initialSubject = "" }) {
           code: data.error || "",
         });
         setStatus("invalid");
+        track("form_error", { label: data.error || "validation" });
         if (response.status === 409) keyRef.current = newKey();
       } else {
         setFeedback({
@@ -263,7 +277,7 @@ export default function ContactForm({ initialSubject = "" }) {
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(message);
-      setCopyStatus("Message copié. Collez-le dans un e-mail à " + contactEmail + ".");
+      setCopyStatus("Message copié. Collez-le dans un e-mail à " + site.company.email + ".");
     } catch {
       setCopyStatus("La copie n’est pas disponible. Vous pouvez télécharger le message ou le sélectionner dans l’aperçu.");
     }
@@ -275,10 +289,10 @@ export default function ContactForm({ initialSubject = "" }) {
         <section className="prepared contact-sent" aria-labelledby="sent-heading" role="status">
           <Check aria-hidden="true" />
           <div>
-            <h2 id="sent-heading" ref={resultRef} tabIndex={-1}>Votre demande est bien enregistrée.</h2>
-            <p>Merci {receipt.name}. Nous l’avons reçue et nous vous répondrons à l’adresse {receipt.email}.</p>
-            <p className="contact-reference">Référence de votre demande<br /><code>{receipt.id}</code></p>
-            <button type="button" className="download-link" onClick={restart}>Envoyer une autre demande</button>
+            <h2 id="sent-heading" ref={resultRef} tabIndex={-1}>{formText.successTitle}</h2>
+            <p>{formText.successMessage.replaceAll("{prenom}", receipt.name).replaceAll("{email}", receipt.email)}</p>
+            <p className="contact-reference">{formText.referenceLabel}<br /><code>{receipt.id}</code></p>
+            <button type="button" className="download-link" onClick={restart}>{formText.anotherLabel}</button>
           </div>
         </section>
       </div>
@@ -286,11 +300,11 @@ export default function ContactForm({ initialSubject = "" }) {
   }
 
   return (
-    <form className="contact-form" onSubmit={submit} aria-busy={sending}>
-      <h2>Parlons de votre projet.</h2>
-      <p className="form-intro">Choisissez un sujet : les questions s’adaptent à votre demande. Les champs marqués <span className="required">*</span> sont obligatoires.</p>
+    <form className="contact-form" onSubmit={submit} aria-busy={sending} onChange={markStarted}>
+      <h2>{formText.title}</h2>
+      <p className="form-intro">{formIntro(formText.intro)}</p>
       <section className="form-step">
-      <StepTitle number="01">Vos coordonnées</StepTitle>
+      <StepTitle number="01">{formText.stepContact}</StepTitle>
       <div className="form-row">
         <label><span className="field-label">Votre prénom <span className="required" aria-hidden="true">*</span></span><input name="given_name" autoComplete="given-name" value={form.given_name} onChange={update} required maxLength={80} disabled={sending} /></label>
         <label><span className="field-label">Votre nom <span className="required" aria-hidden="true">*</span></span><input name="family_name" autoComplete="family-name" value={form.family_name} onChange={update} required maxLength={80} disabled={sending} /></label>
@@ -304,7 +318,7 @@ export default function ContactForm({ initialSubject = "" }) {
         <label>Ne pas remplir ce champ<input name="website" tabIndex={-1} autoComplete="off" value={website} onChange={event => setWebsite(event.target.value)} /></label>
       </div>
       <section className="form-step">
-      <StepTitle number="02">Votre sujet</StepTitle>
+      <StepTitle number="02">{formText.stepSubject}</StepTitle>
       <label><span className="field-label">De quoi souhaitez-vous parler ? <span className="required" aria-hidden="true">*</span></span>
         <select name="topic" value={topic} onChange={updateTopic} required aria-describedby="subject-help" disabled={sending} data-empty={topic ? undefined : ""}>
           <option value="">Choisir un sujet</option>
@@ -336,21 +350,21 @@ export default function ContactForm({ initialSubject = "" }) {
         </details>}
       </fieldset>}
       <section className="form-step">
-      <StepTitle number={form.subject ? "04" : "03"}>Votre message</StepTitle>
+      <StepTitle number={form.subject ? "04" : "03"}>{formText.stepMessage}</StepTitle>
       <label><span className="field-label">Votre demande en quelques mots <span className="required" aria-hidden="true">*</span></span>
         <textarea name="message" rows={5} placeholder={form.subject === "Support IT" ? "Présentez votre entreprise, votre organisation actuelle et ce que vous attendez d’un support informatique." : "Présentez votre activité et ajoutez le contexte utile à votre demande."} value={form.message} onChange={update} required minLength={10} maxLength={5000} aria-describedby="message-help" disabled={sending} />
       </label>
-      <p id="message-help" className="contact-question-help">Ne communiquez pas de mot de passe, de code d’accès ni de données confidentielles.</p>
+      <p id="message-help" className="contact-question-help">{formText.messageHelp}</p>
       </section>
       <div className="form-submit">
-      <p className="form-privacy">En envoyant ce formulaire, vous acceptez que ProDigital enregistre ces informations pour traiter votre demande et vous répondre. <a href="#/confidentialite">En savoir plus</a>.</p>
-      <button type="submit" className="button" disabled={sending}>{sending ? "Envoi en cours…" : "Envoyer ma demande"} <ArrowUpRight size={18} aria-hidden="true" /></button>
+      <p className="form-privacy">{rich(formText.privacyNote, site.company.email)}</p>
+      <button type="submit" className="button" disabled={sending}>{sending ? "Envoi en cours…" : formText.submitLabel} <ArrowUpRight size={18} aria-hidden="true" /></button>
       </div>
 
       {status === "invalid" && <section className="prepared contact-alert" role="alert">
         <CircleAlert aria-hidden="true" />
         <div>
-          <h3 ref={resultRef} tabIndex={-1}>Votre demande n’a pas été envoyée.</h3>
+          <h3 ref={resultRef} tabIndex={-1}>{formText.errorTitle}</h3>
           <p>{feedback.message}</p>
           {feedback.code && <p className="contact-question-help">Code : {feedback.code}</p>}
           {!!feedback.errors.length && <ul>{feedback.errors.map(error => <li key={`${error.field}:${error.message}`}>{error.message}</li>)}</ul>}
@@ -360,12 +374,12 @@ export default function ContactForm({ initialSubject = "" }) {
       {status === "unavailable" && <section className="prepared contact-alert" aria-labelledby="unavailable-heading" role="alert">
         <CircleAlert aria-hidden="true" />
         <div>
-          <h3 id="unavailable-heading" ref={resultRef} tabIndex={-1}>Votre demande n’a pas pu être enregistrée.</h3>
+          <h3 id="unavailable-heading" ref={resultRef} tabIndex={-1}>{formText.unavailableTitle}</h3>
           <p><strong>Raison :</strong> {feedback.message || "Le service est indisponible, sans précision renvoyée."}</p>
           {feedback.code && <p className="contact-question-help">Code : {feedback.code}</p>}
-          <p>Rien n’a été envoyé. Vos réponses sont conservées sur cette page : vous pouvez réessayer, ou nous écrire directement à {contactEmail}.</p>
+          <p>{rich(formText.unavailableText, site.company.email)}</p>
           {!!feedback.errors.length && <ul>{feedback.errors.map(error => <li key={error.field || error.message}>{error.message}</li>)}</ul>}
-          <button type="submit" className="button">Réessayer l’envoi <ArrowUpRight size={17} aria-hidden="true" /></button>
+          <button type="submit" className="button">{formText.retryLabel} <ArrowUpRight size={17} aria-hidden="true" /></button>
           <details className="contact-message-preview"><summary>Envoyer par e-mail à la place</summary>
             <pre>{message}</pre>
             <a className="button secondary" href={emailHref}>Ouvrir ma messagerie <Mail size={17} aria-hidden="true" /></a>

@@ -44,6 +44,16 @@ services:
       ADMIN_OIDC_AUDIENCE: ${ADMIN_OIDC_AUDIENCE:-}
       ADMIN_OIDC_JWKS_URL: ${ADMIN_OIDC_JWKS_URL:-}
       ADMIN_OIDC_ORG_CLAIM: ${ADMIN_OIDC_ORG_CLAIM:-organization}
+      # Client OIDC public (PKCE) de l'interface /admin du site, publié par GET /api/v1/admin/config.
+      ADMIN_OIDC_CLIENT_ID: ${ADMIN_OIDC_CLIENT_ID:-}
+      # true en production : ce service traite la file (e-mails, Atlas). Les postes locaux le désactivent.
+      WORKER_ENABLED: ${WORKER_ENABLED:-true}
+      # Statistiques du site : true en production ; false sur un poste local (rien n'est enregistré).
+      ANALYTICS_COLLECT: ${ANALYTICS_COLLECT:-true}
+      # Audit SEO : site analysé (défaut PUBLIC_SITE_URL) et origines supplémentaires autorisées.
+      SEO_AUDIT_BASE_URL: ${SEO_AUDIT_BASE_URL:-}
+      SEO_AUDIT_ORIGINS: ${SEO_AUDIT_ORIGINS:-}
+      SEO_AUDIT_MAX_PAGES: ${SEO_AUDIT_MAX_PAGES:-150}
     volumes:
       - media:/data/media
     read_only: true

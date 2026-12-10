@@ -69,6 +69,22 @@ export async function schemaReady() {
   return rows.some((r) => r.def.includes("'atlas'"));
 }
 
+let featureCache = { at: 0, value: null };
+/**
+ * Fonctions disponibles selon le schéma (migration 004 : FAQ, statistiques, audits SEO, auteurs).
+ * Lecture du catalogue seulement ; mise en cache 60 s. Sans 004, les modules concernés restent fermés proprement.
+ */
+export async function features() {
+  if (featureCache.value && Date.now() - featureCache.at < 60000) return featureCache.value;
+  const { rows } = await getPool().query(
+    `SELECT to_regclass('analytics.events') IS NOT NULL AS analytics, to_regclass('seo.audits') IS NOT NULL AS seo,
+            to_regclass('cms.actors') IS NOT NULL AS actors,
+            EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'entries_collection_v2') AS faq`,
+  );
+  featureCache = { at: Date.now(), value: rows[0] };
+  return rows[0];
+}
+
 export async function closePool() {
   await pool?.end();
   pool = undefined;

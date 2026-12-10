@@ -1,0 +1,47 @@
+# Surcharge LOCALE de développement (jamais lue par Coolify), ajoutée par `npm run dev` après
+# docker-compose.vps-link.yml : mêmes services, mêmes noms, mêmes réseaux, mais le code source est monté
+# et rechargé à chaud. Le site (Vite) et l'API (Node) servent le même code que les images de production.
+services:
+  pd-vitrine-backend:
+    build: !reset null
+    image: node:22-alpine
+    working_dir: /app/backend/contact-api
+    read_only: false
+    environment:
+      NODE_ENV: development
+    command:
+      - sh
+      - -c
+      - >-
+        (cmp -s package-lock.json node_modules/.lock 2>/dev/null || (npm ci --omit=dev --no-audit --no-fund --loglevel=error && cp package-lock.json node_modules/.lock))
+        && exec node /app/scripts/dev/watch.mjs src migrations ../../shared -- node src/index.js
+    volumes:
+      - ./backend/contact-api:/app/backend/contact-api
+      - backend-modules:/app/backend/contact-api/node_modules
+      - ./shared:/app/shared
+      - ./scripts/dev/watch.mjs:/app/scripts/dev/watch.mjs:ro
+
+  site:
+    build: !reset null
+    image: node:22-alpine
+    working_dir: /app/frontend
+    read_only: false
+    environment:
+      # Relais /api identique à nginx : même hôte de backend que l'image de production.
+      API_PROXY_TARGET: http://pd-vitrine-backend:8788
+      # Dossiers montés depuis Windows : surveillance par scrutation pour le rechargement à chaud.
+      VITE_POLL: "1"
+    command:
+      - sh
+      - -c
+      - >-
+        (cmp -s package-lock.json node_modules/.lock 2>/dev/null || (npm ci --no-audit --no-fund --loglevel=error && cp package-lock.json node_modules/.lock))
+        && exec npx vite --host 0.0.0.0 --port 8080 --strictPort
+    volumes:
+      - ./frontend:/app/frontend
+      - frontend-modules:/app/frontend/node_modules
+      - ./shared:/app/shared
+
+volumes:
+  backend-modules: {}
+  frontend-modules: {}

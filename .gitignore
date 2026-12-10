@@ -5,3 +5,6 @@ dist/
 .env.*
 !.env.example
 *.log
+.local/
+frontend/ssr-dist/
+backend/contact-api/ssr/

@@ -4,12 +4,16 @@
  * Une réponse 200 avec data: [] est une collection volontairement vide (pas de repli statique).
  */
 
-// Modulable via CMS (publié uniquement) : SaaS, formations, formulaire.
-// Accueil, Studio et Expertises restent dans shared/data.js. Page Projets retirée.
+// Modulable via CMS (publié uniquement) : SaaS, formations, formulaire, expertises (prestations) et textes des
+// pages (collection `pages`, voir siteContent.js). Page Projets retirée.
 export const CMS_COLLECTIONS = {
   products: "saas",
   formations: "formations",
   forms: "forms",
+  services: "services",
+  pages: "pages",
+  realisations: "realisations",
+  faq: "faq",
 };
 
 export function parseContent(raw) {
@@ -25,8 +29,9 @@ export function parseContent(raw) {
   return {};
 }
 
+/** base vide = même origine que la page (nginx ou Vite relaient /api vers le backend Vitrine). */
 export function mediaUrl(base, org, id) {
-  if (!base || !org || !id) return "";
+  if (!org || !id) return "";
   return `${String(base).replace(/\/$/, "")}/api/v1/public/cms/${org}/media/${encodeURIComponent(id)}`;
 }
 
@@ -35,12 +40,16 @@ export function mapEntry(entry, { base = "", org = "" } = {}) {
   const id = content.id || entry?.slug;
   if (!id) return null;
   const item = { ...content, id, slug: entry?.slug || id };
+  // Entrées au format Studio (title / summary) : mêmes informations sous les noms du site.
+  if (!item.name && typeof content.title === "string") item.name = content.title;
+  if (!item.description && typeof content.summary === "string") item.description = content.summary;
   if (!Array.isArray(item.tags)) item.tags = Array.isArray(content.tags) ? content.tags : [];
   if (!Array.isArray(item.features)) item.features = [];
   if (!Array.isArray(item.deliverables)) item.deliverables = [];
   if (!Array.isArray(item.questions)) item.questions = [];
-  if (content.media_id && !item.image) {
-    const url = mediaUrl(base, org, content.media_id);
+  const mediaId = content.media_id || content.mediaId;
+  if (mediaId && !item.image) {
+    const url = mediaUrl(base, org, mediaId);
     if (url) item.image = url;
   }
   return item;
@@ -101,30 +110,64 @@ export async function fetchCollection(base, org, collection, { signal, map = map
  * Assemble le catalogue des pages dynamiques. Repli statique uniquement si le CMS n'est pas
  * configuré ou si la collection a échoué. Accueil, Studio et Expertises n'utilisent pas ce catalogue.
  */
-export async function loadCatalog({ base, org, staticCatalog, signal } = {}) {
+export async function loadCatalog({ base = "", org, staticCatalog, signal } = {}) {
   const fallback = {
     products: staticCatalog.products,
     formations: staticCatalog.formations,
     services: staticCatalog.services,
     forms: null,
+    pages: {},
     source: "static",
   };
-  if (!base || !org) return fallback;
+  if (!org) return fallback;
 
-  const [saas, formations, forms] = await Promise.all([
+  const [saas, formations, forms, services, pages, realisations, faq] = await Promise.all([
     fetchCollection(base, org, CMS_COLLECTIONS.products, { signal }),
     fetchCollection(base, org, CMS_COLLECTIONS.formations, { signal }),
     fetchCollection(base, org, CMS_COLLECTIONS.forms, { signal, map: (row) => mapFormEntry(row) }),
+    fetchCollection(base, org, CMS_COLLECTIONS.services, { signal }),
+    fetchCollection(base, org, CMS_COLLECTIONS.pages, { signal, map: mapPageEntry }),
+    fetchCollection(base, org, CMS_COLLECTIONS.realisations, { signal }),
+    fetchCollection(base, org, CMS_COLLECTIONS.faq, { signal, map: mapFaqEntry }),
   ]);
+  return assembleCatalog({ saas, formations, forms, services, pages, realisations, faq }, staticCatalog);
+}
 
-  // Pages dynamiques : uniquement le publié (liste vide = rien à afficher).
-  // Formulaire : sans question publiée, les questions intégrées restent actives.
-  const anyOk = [saas, formations, forms].some((r) => r.ok);
+/** Entrée `pages` : contenu brut, lu par siteContent.readContent (un brouillon Studio sans schéma est ignoré). */
+export function mapPageEntry(entry) {
+  const slug = entry?.slug;
+  return slug ? { slug, content: parseContent(entry?.content) } : null;
+}
+
+/**
+ * Règles de repli (communes au site publié et à l'aperçu des brouillons) :
+ *   - logiciels et formations : la liste du CMS fait foi, même vide (rien de publié = rien affiché) ;
+ *   - expertises : liste du CMS si au moins une est publiée, sinon les expertises intégrées (le site n'est jamais
+ *     sans expertise ; l'administration empêche de retirer la dernière) ;
+ *   - formulaire : sans question publiée, les questions intégrées restent actives ;
+ *   - textes des pages : valeur publiée, sinon texte d'origine (siteContent.js).
+ */
+/** Entrée `faq` : question, réponse, catégorie, rattachements (« page:accueil », « services:creation-web »…). */
+export function mapFaqEntry(entry) {
+  const c = parseContent(entry?.content);
+  if (!c.question || !c.answer) return null;
+  return { id: entry?.slug, question: String(c.question), answer: String(c.answer), category: c.category ? String(c.category) : "", targets: Array.isArray(c.targets) ? c.targets.map(String) : [] };
+}
+
+/** Questions FAQ rattachées à une cible (ex. « page:accueil », « services:creation-web »), dans l'ordre d'affichage. */
+export const faqFor = (faq, target) => (faq ?? []).filter((q) => q.targets.includes(target));
+
+export function assembleCatalog({ saas, formations, forms, services, pages, realisations, faq }, staticCatalog) {
+  const anyOk = [saas, formations, forms, services, pages, realisations, faq].some((r) => r?.ok);
   return {
-    products: saas.ok ? saas.items : staticCatalog.products,
-    formations: formations.ok ? formations.items : staticCatalog.formations,
-    services: staticCatalog.services,
-    forms: forms.ok && forms.items.length ? forms.items : null,
+    products: saas?.ok ? saas.items : staticCatalog.products,
+    formations: formations?.ok ? formations.items : staticCatalog.formations,
+    services: services?.ok && services.items.length ? services.items : staticCatalog.services,
+    forms: forms?.ok && forms.items.length ? forms.items : null,
+    pages: pages?.ok ? Object.fromEntries(pages.items.map((p) => [p.slug, p.content])) : {},
+    // Réalisations et FAQ : uniquement le publié (rien d'intégré dans le code).
+    realisations: realisations?.ok ? realisations.items : [],
+    faq: faq?.ok ? faq.items : [],
     source: anyOk ? "cms" : "static",
   };
 }

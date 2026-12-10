@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "frontend/src/admin/admin.css"
+        ],
+        "createdAt": "2026-12-10T15:56:55.254Z",
+        "reason": "Claude: seul cas = rail neutre de 2px de la frise chronologique .a-timeline (points bleus), pas un accent de carte"
+      }
+    ]
+  }
+}

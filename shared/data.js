@@ -332,6 +332,9 @@ export const formations = [
 export const services = [
   {
     id: "creation-web",
+    photo: "/assets/photos/developpement-web.jpg",
+    photoSrcSet: "/assets/photos/developpement-web-640.jpg 640w, /assets/photos/developpement-web.jpg 1600w",
+    imageAlt: "Développement d’un site web : code affiché sur un ordinateur portable et un écran",
     name: "Création web",
     icon: "monitor",
     number: "01",
@@ -380,6 +383,9 @@ export const services = [
   },
   {
     id: "conseil-it",
+    photo: "/assets/photos/conseil-informatique.jpg",
+    photoSrcSet: "/assets/photos/conseil-informatique-640.jpg 640w, /assets/photos/conseil-informatique.jpg 1600w",
+    imageAlt: "Deux professionnels examinent un besoin autour d’un ordinateur et de notes",
     name: "Conseil IT & Formation",
     icon: "layers",
     number: "02",
@@ -428,6 +434,9 @@ export const services = [
   },
   {
     id: "support-it",
+    photo: "/assets/photos/assistance-informatique.jpg",
+    photoSrcSet: "/assets/photos/assistance-informatique-640.jpg 640w, /assets/photos/assistance-informatique.jpg 1600w",
+    imageAlt: "Professionnelle équipée d’un casque pour une assistance à distance sur ordinateur",
     name: "Support & Assistance IT",
     icon: "headphones",
     number: "03",

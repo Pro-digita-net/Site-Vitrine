@@ -2,6 +2,7 @@
 // ProDigital (en-tête logo, tableau des informations, message, bouton de
 // réponse, référence). HTML en tableaux + styles en ligne pour les messageries.
 
+import { formSettings } from "./site-content.js";
 import nodemailer from "nodemailer";
 import { readFileSync } from "node:fs";
 import { config } from "./config.js";
@@ -291,7 +292,8 @@ export async function sendNotification(row) {
   try {
     info = await getTransport().sendMail({
     from: { name: "Assistant ProDigital", address: config.smtp.from },
-    to: config.smtp.to,
+    // Destinataires réglés dans l'administration (Paramètres › Formulaire de contact), sinon CONTACT_NOTIFY_TO.
+    to: (await formSettings()).notifyTo,
     replyTo: { name: fullName(row), address: row.email },
     subject: notificationSubject(row),
     text: notificationText(row),

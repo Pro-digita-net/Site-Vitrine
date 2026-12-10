@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "arial",
+        "files": [
+          "frontend/src/styles.css"
+        ],
+        "createdAt": "2026-12-10T16:57:31.671Z",
+        "reason": "user confirmed (mission complémentaire §7.1) : conserver Arial dans les aperçus illustrés du site public"
+      }
+    ]
+  }
+}

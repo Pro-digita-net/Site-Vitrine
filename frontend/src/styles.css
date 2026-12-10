@@ -3876,3 +3876,79 @@ legend.form-step-title + * {
 .contact-form select option {
   font-weight: 400;
 }
+
+/* Éléments pilotés par l'administration (/admin) — rendus seulement s'ils sont renseignés. */
+.footer-extra {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 16px 40px;
+  padding-bottom: 28px;
+  font-size: 13px;
+  color: #8fa0ac;
+}
+.footer-extra address {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  font-style: normal;
+  line-height: 1.6;
+}
+.footer-extra nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+.footer-extra nav a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.expertise-panel-copy > p.expertise-price,
+.service-hero p.expertise-price {
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 15px;
+  margin-bottom: 18px;
+}
+.preview-banner {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  z-index: 1000;
+  transform: translateX(-50%);
+  max-width: calc(100vw - 32px);
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: var(--lime);
+  color: var(--navy);
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 6px 24px rgb(9 25 35 / 0.25);
+  pointer-events: none;
+}
+.preview-banner.is-error {
+  background: #ffd9d2;
+  color: #6b1a0e;
+}
+.product-app-link {
+  margin-left: 18px;
+}
+.product-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 28px;
+  padding-bottom: 32px;
+}
+.detail-visual {
+  width: 100%;
+  border-radius: var(--radius);
+  object-fit: cover;
+  aspect-ratio: 4 / 3;
+}
+.formation-goals .questions-list {
+  margin-top: 18px;
+}
+.faq-section .feature-list {
+  align-self: start;
+}

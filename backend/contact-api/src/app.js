@@ -1,6 +1,11 @@
 import http from "node:http";
 import { ADMIN_HEADERS, handleAdmin, handlePublic } from "./cms.js";
 import { handleRequestsAdmin } from "./requests-admin.js";
+import { handleAdminSite } from "./admin-site.js";
+import { handleCollect } from "./analytics.js";
+import { publishedCatalog } from "./site-content.js";
+import { handlePublicRoutes } from "./public-routes.js";
+import { handleRender } from "./render.js";
 import { config } from "./config.js";
 import { getPool } from "./db.js";
 import { HttpError, readJson as readJsonBody, send } from "./http.js";
@@ -131,7 +136,7 @@ async function handleSubmit(req, res, worker) {
     return send(res, 400, { error: "honeypot", message: "Envoi refusé : le champ anti-robot « website » contenait du texte. Laissez-le vide." });
   }
 
-  const submission = parseSubmission(body);
+  const submission = parseSubmission(body, await publishedCatalog());
   const { row, created } = await createSubmission(submission, key);
   log.info({ id: row.id, created }, created ? "Demande enregistrée" : "Demande déjà enregistrée (doublon évité)");
   worker?.kick();
@@ -154,6 +159,9 @@ export function createApp({ worker } = {}) {
           return send(res, 503, { status: "degraded", database: "indisponible" });
         }
       }
+      if (url.pathname === "/api/v1/collect") return await handleCollect(req, res, clientIp);
+      if (await handlePublicRoutes(req, res, url)) return;
+      if (await handleRender(req, res, url)) return;
       if (url.pathname === "/api/contact-requests") {
         if (req.method !== "POST") {
           return send(res, 405, {
@@ -187,6 +195,7 @@ export function createApp({ worker } = {}) {
       }
       // CMS : lecture publique des contenus publiés, puis administration protégée.
       if (await handlePublic(req, res, url)) return;
+      if (await handleAdminSite(req, res, url)) return;
       if (await handleRequestsAdmin(req, res, url)) return;
       if (await handleAdmin(req, res, url)) return;
       return send(res, 404, {

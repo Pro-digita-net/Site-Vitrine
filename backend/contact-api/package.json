@@ -14,7 +14,9 @@
     "test": "node --test test/unit.test.js test/lot07.test.js",
     "test:integration": "node test/integration.mjs",
     "test:atlas": "node test/run-atlas-cross.mjs",
-    "cms:import": "node src/cli.js cms-import"
+    "cms:import": "node src/cli.js cms-import",
+    "test:admin": "node test/admin-e2e.mjs",
+    "test:migrate": "node test/migrate-004.mjs"
   },
   "dependencies": {
     "nodemailer": "10.3.1",

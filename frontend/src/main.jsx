@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   BrowserRouter,
@@ -45,14 +45,11 @@ import {
   Lock,
   Clock3,
 } from "lucide-react";
-import {
-  products,
-  formations,
-  services,
-  expertiseSituations,
-  contactEmail,
-} from "../../shared/data.js";
-import { ContentProvider, useCatalog } from "./cms.jsx";
+import { ContentProvider, imageSrc, useCatalog, usePage, useSite } from "./cms.jsx";
+import { faqFor } from "../../shared/cmsCatalog.js";
+import { startTracking, trackPage } from "./tracking.js";
+import { rich, paragraphs } from "./rich.jsx";
+import { definitionFor, readContent, safeHref, SITE_PAGES } from "../../shared/siteContent.js";
 import { usePageMotion } from "./motion";
 import { updateMetadata } from "./seo.js";
 import ContactForm from "./ContactForm.jsx";
@@ -119,7 +116,14 @@ function Brand() {
   );
 }
 
+/** Lien d'un contenu éditable : interne (React Router) ou externe. */
+function SmartLink({ to, children, ...props }) {
+  const href = safeHref(to) || "/";
+  if (href.startsWith("/")) return <Link to={href} {...props}>{children}</Link>;
+  return <a href={href} {...props}>{children}</a>;
+}
 function Header() {
+  const header = useSite().sections.header;
   const [open, setOpen] = useState(false);
   const { pathname } = useLocation();
   useEffect(() => {
@@ -142,21 +146,20 @@ function Header() {
           className={open ? "nav open" : "nav"}
           aria-label="Navigation principale"
         >
-          <NavLink to="/studio">Le studio</NavLink>
-          <NavLink to="/expertises">Expertises</NavLink>
-          <NavLink to="/formations">
-            Formations <span className="nav-tag">Petit prix</span>
-          </NavLink>
-          <NavLink to="/solutions">
-            Nos logiciels <span className="nav-tag">À venir</span>
-          </NavLink>
+          {header.visible && header.items.map((item, i) => (safeHref(item.to).startsWith("/") ? (
+            <NavLink key={`${item.to}-${i}`} to={safeHref(item.to)}>
+              {item.label}{item.tag ? <>{" "}<span className="nav-tag">{item.tag}</span></> : null}
+            </NavLink>
+          ) : (
+            <a key={`${item.to}-${i}`} href={safeHref(item.to)}>{item.label}{item.tag ? <>{" "}<span className="nav-tag">{item.tag}</span></> : null}</a>
+          )))}
           <Link className="mobile-contact" to="/contact">
-            Contact
+            {header.mobileContactLabel}
           </Link>
         </nav>
-        <Link className="button" to="/contact">
-          Parlons de votre projet <Arrow />
-        </Link>
+        <SmartLink className="button" to={header.ctaLink}>
+          {header.ctaLabel} <Arrow />
+        </SmartLink>
         <button
           className="menu-button"
           aria-expanded={open}
@@ -171,76 +174,75 @@ function Header() {
   );
 }
 function Footer() {
+  const { company, footer, social } = useSite().sections;
+  const socialLinks = social.visible ? social.links.filter((l) => l.label && safeHref(l.url)) : [];
+  const hasCoordinates = company.phone || company.address;
   return (
     <footer className="footer" itemScope itemType="https://schema.org/Organization">
-      <meta itemProp="name" content="ProDigital" />
+      <meta itemProp="name" content={company.name} />
       <meta itemProp="url" content="https://pro-digital.net" />
-      <meta itemProp="email" content={contactEmail} />
+      <meta itemProp="email" content={company.email} />
       <div className="container footer-top">
         <Brand />
-        <p>
-          Création web.
-          <br />
-          Conseil et assistance informatique.
-        </p>
+        <p>{rich(footer.tagline, company.email)}</p>
         <div>
-          <Link to="/expertises">Nos expertises</Link>
-          <Link to="/formations">Formations</Link>
-          <Link to="/solutions">Nos logiciels</Link>
-          <Link to="/contact">Contact</Link>
+          {footer.links.map((link, i) => <SmartLink key={`${link.to}-${i}`} to={link.to}>{link.label}</SmartLink>)}
         </div>
-        <a href={`mailto:${contactEmail}`}>
-          {contactEmail}
+        <a href={`mailto:${company.email}`}>
+          {company.email}
           <Arrow />
         </a>
       </div>
+      {(hasCoordinates || socialLinks.length > 0) && (
+        <div className="container footer-extra">
+          {hasCoordinates && (
+            <address>
+              {company.phone && <a href={`tel:${company.phone.replace(/[^+\d]/g, "")}`} itemProp="telephone">{company.phone}</a>}
+              {company.address && <span itemProp="address">{rich(company.address)}</span>}
+            </address>
+          )}
+          {socialLinks.length > 0 && (
+            <nav aria-label="Réseaux sociaux">
+              {socialLinks.map((l, i) => <a key={`${l.url}-${i}`} href={safeHref(l.url)} target="_blank" rel="noopener noreferrer" itemProp="sameAs">{l.label} <ArrowUpRight size={14} aria-hidden="true" /></a>)}
+            </nav>
+          )}
+        </div>
+      )}
       <div className="container footer-bottom">
-        <span>© {new Date().getFullYear()} ProDigital</span>
-        <span>Web · Conseil · Formations · Futurs logiciels</span>
-        <Link to="/confidentialite">Confidentialité</Link>
+        <span>© {new Date().getFullYear()} {company.name}</span>
+        <span>{footer.bottomText}</span>
+        <Link to="/confidentialite">{footer.privacyLabel}</Link>
       </div>
     </footer>
   );
 }
-function ContactBand({
-  eyebrowNumber = "ET APRÈS ?",
-  eyebrow = "UNE CONVERSATION, POUR COMMENCER",
-  title = (
-    <>
-      La suite s’écrit
-      <br />
-      <em>ensemble.</em>
-    </>
-  ),
-  description = (
-    <>
-      Un site à créer, un outil à choisir, un problème à résoudre ?<br />
-      Décrivez votre situation pour que nous puissions étudier la demande.
-    </>
-  ),
-  buttonLabel = "Parlons de votre projet",
-  to = "/contact",
-} = {}) {
+/** Bandeau de contact : contenu de la page s'il est fourni, sinon bandeau commun des paramètres du site. */
+function ContactBand({ content }) {
+  const site = useSite();
+  const band = content ?? site.sections.contact;
+  if (!band.visible) return null;
   return (
     <section className="contact-band">
       <div className="container contact-inner">
         <div>
-          <Eyebrow number={eyebrowNumber}>{eyebrow}</Eyebrow>
-          <h2>{title}</h2>
+          <Eyebrow number={band.eyebrowNumber}>{band.eyebrow}</Eyebrow>
+          <h2>{rich(band.title)}</h2>
         </div>
         <div className="contact-side">
-          <p>{description}</p>
-          <Button to={to}>{buttonLabel}</Button>
+          <p>{rich(band.text, site.sections.company.email)}</p>
+          <Button to={safeHref(band.buttonLink) || "/contact"}>{band.buttonLabel}</Button>
         </div>
       </div>
     </section>
   );
 }
 function Breadcrumb({ items }) {
+  const labels = useSite().sections.labels;
+  const text = (label) => (label && typeof label === "object" ? labels[label.crumb] : label);
   return (
     <nav className="breadcrumb container" aria-label="Fil d’Ariane">
-      <Link to="/">Accueil</Link>
-      {items.map((item, i) => (
+      <Link to="/">{labels.home}</Link>
+      {items.map((raw, i) => ({ ...raw, label: text(raw.label) })).map((item, i) => (
         <React.Fragment key={i}>
           <span aria-hidden="true">/</span>
           {item.to ? (
@@ -438,6 +440,7 @@ function ProductPreview({ type = "crm", large = false }) {
   );
 }
 function ProductCard({ product }) {
+  const { cardLabel } = usePage("solutions").sections.search;
   return (
     <Link className="product-card" to={`/solutions/${product.id}`}>
       <div className="product-art">
@@ -454,7 +457,7 @@ function ProductCard({ product }) {
         </div>
         <p>{product.description}</p>
         <span className="text-link">
-          Découvrir le logiciel à venir <ArrowRight size={16} />
+          {cardLabel} <ArrowRight size={16} />
         </span>
       </div>
     </Link>
@@ -512,6 +515,7 @@ function FormationPreview({ formation, large = false }) {
   );
 }
 function FormationCard({ formation }) {
+  const { cardLabel } = usePage("formations").sections.search;
   return (
     <Link className="product-card" to={`/formations/${formation.id}`}>
       <div className="product-art">
@@ -534,16 +538,20 @@ function FormationCard({ formation }) {
         </div>
         <p>{formation.description}</p>
         <span className="text-link">
-          Découvrir la formation <ArrowRight size={16} />
+          {cardLabel} <ArrowRight size={16} />
         </span>
       </div>
     </Link>
   );
 }
+/** Numéro affiché d'une expertise : saisi, sinon position (01, 02…). */
+const serviceNumber = (service, i) => service.number || String(i + 1).padStart(2, "0");
 function ServiceCards() {
+  const { services } = useCatalog();
+  const { cardLabel } = usePage("expertises").sections.cards;
   return (
     <div className="services-grid">
-      {services.map((service) => (
+      {services.map((service, i) => (
         <Link
           className="service-card"
           to={`/expertises/${service.id}`}
@@ -551,13 +559,13 @@ function ServiceCards() {
         >
           <div className="service-card-top">
             <Icon name={service.icon} />
-            <span>{service.number}</span>
+            <span>{serviceNumber(service, i)}</span>
           </div>
           <h3>{service.name}</h3>
           <p>{service.teaser || service.short}</p>
-          <div className="service-tags">{service.tags.map((tag) => <span key={tag}>{tag}</span>)}</div>
+          <div className="service-tags">{(service.tags || []).map((tag) => <span key={tag}>{tag}</span>)}</div>
           <span className="text-link">
-            Explorer cette expertise <Arrow />
+            {cardLabel} <Arrow />
           </span>
         </Link>
       ))}
@@ -616,53 +624,57 @@ function FeatureList({ items }) {
     </div>
   );
 }
-const defaultMethodSteps = [
-  [
-    "Écouter",
-    "Clarifier votre besoin, vos contraintes et vos priorités.",
-  ],
-  [
-    "Concevoir",
-    "Définir la structure du projet et les choix à valider ensemble.",
-  ],
-  ["Réaliser", "Construire la solution, la tester et préparer son lancement."],
-  ["Accompagner", "Faciliter la prise en main et définir les évolutions utiles."],
-];
-function Method({
-  number = "05",
-  title = (
-    <>
-      Un projet clair,
-      <br />
-      <em>étape par étape.</em>
-    </>
-  ),
-  steps = defaultMethodSteps,
-} = {}) {
+/** Questions fréquentes rattachées à une page ou une fiche (affichées seulement s'il y en a de publiées). */
+function FaqSection({ target }) {
+  const { faq } = useCatalog();
+  const { faq: head } = useSite().sections;
+  const items = faqFor(faq, target);
+  if (!head.visible || !items.length) return null;
+  const jsonLd = JSON.stringify({
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: items.map((q) => ({ "@type": "Question", name: q.question, acceptedAnswer: { "@type": "Answer", text: q.answer } })),
+  }).replace(/</g, () => String.fromCharCode(92) + "u003c");
+  return (
+    <section className="container section detail-grid faq-section">
+      <div>
+        <Eyebrow number="FAQ">{head.eyebrow}</Eyebrow>
+        <h2>{rich(head.title)}</h2>
+      </div>
+      <FeatureList items={items.map((q) => ({ title: q.question, description: q.answer }))} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
+    </section>
+  );
+}
+/** Méthode en étapes ; `content` : { visible, eyebrow, title, steps: [{ title, description }] }. */
+function Method({ number = "05", content }) {
   const [hoveredStep, setHoveredStep] = useState(null);
+  if (!content.visible) return null;
+  const steps = content.steps.filter((step) => step.title);
+  const last = Math.max(1, steps.length - 1);
   return (
     <section className="method section">
       <div className="container">
         <div className="section-heading">
-          <Eyebrow number={number}>NOTRE MÉTHODE</Eyebrow>
-          <h2>{title}</h2>
+          <Eyebrow number={number}>{content.eyebrow}</Eyebrow>
+          <h2>{rich(content.title)}</h2>
         </div>
         <div
           className="method-grid"
           onPointerLeave={() => setHoveredStep(null)}
-          style={{ "--method-hover": hoveredStep === null ? undefined : hoveredStep / 3 }}
+          style={{ "--method-hover": hoveredStep === null ? undefined : hoveredStep / last }}
         >
           <div className="method-path" aria-hidden="true"><span className="method-path-fill" /></div>
-          {steps.map(([title, description], i) => (
+          {steps.map(({ title, description }, i) => (
             <div
-              key={title}
+              key={`${title}-${i}`}
               className={`method-step${hoveredStep === i ? " is-active" : ""}`}
               onPointerEnter={(event) => { if (event.pointerType !== "touch") setHoveredStep(i); }}
               style={{ "--hover-reached": hoveredStep === null ? undefined : Number(i <= hoveredStep) }}
             >
               <span className="method-node" aria-hidden="true" />
               <div className="method-step-copy">
-              <span className="step-index">0{i + 1}</span>
+              <span className="step-index">{String(i + 1).padStart(2, "0")}</span>
               <h3>{title}</h3>
               <p>{description}</p>
               </div>
@@ -674,103 +686,79 @@ function Method({
   );
 }
 function Home() {
+  const { hero, offers, vision, expertises, solutions, method, realisations: work, formations: training } = usePage("accueil").sections;
+  const { services, products, formations, realisations = [] } = useCatalog();
+  const featuredWork = realisations.filter((r) => r.featured).slice(0, 2);
+  const workPage = usePage("realisations").sections;
   return (
     <>
-      <section className="hero container">
+      {hero.visible && <section className="hero container">
         <div className="hero-copy">
-          <Eyebrow number="01">STUDIO DIGITAL & IT</Eyebrow>
-          <h1>
-            Le digital
-            <br />
-            <span className="hero-verb">prend</span> <em>forme.</em>
-          </h1>
-          <p className="hero-italic">Création web et accompagnement informatique.</p>
-          <p className="hero-description">
-            Indépendants, TPE, PME et groupes : nous créons vos sites web,
-            vous conseillons sur vos outils et accompagnons vos équipes
-            dans leur quotidien informatique.
-          </p>
+          <Eyebrow number="01">{hero.eyebrow}</Eyebrow>
+          <h1>{rich(hero.title)}</h1>
+          <p className="hero-italic">{hero.italic}</p>
+          <p className="hero-description">{rich(hero.text)}</p>
           <div className="hero-actions">
-            <Button />
-            <Link className="quiet-link" to="/expertises">
-              Découvrir nos expertises <ArrowUpRight size={16} />
-            </Link>
+            <Button to={safeHref(hero.ctaLink) || "/contact"}>{hero.ctaLabel}</Button>
+            <SmartLink className="quiet-link" to={hero.linkTo}>
+              {hero.linkLabel} <ArrowUpRight size={16} />
+            </SmartLink>
           </div>
         </div>
-        <div className="hero-mobile-foot"><p>Création de sites web.<br />Conseil et assistance informatique.</p><button type="button" onClick={() => document.getElementById("home-offers")?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" })}><span>Faites<br />défiler</span><ArrowDown size={18} /></button></div><div className="hero-art">
+        <div className="hero-mobile-foot"><p>{rich(hero.mobileText)}</p><button type="button" onClick={() => document.getElementById("home-offers")?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" })}><span>Faites<br />défiler</span><ArrowDown size={18} /></button></div><div className="hero-art">
           <div className="hero-frame">
-            <img
-              src="/assets/brand/connexion-office.webp"
-              srcSet="/assets/brand/connexion-office-640.webp 640w, /assets/brand/connexion-office.webp 1254w"
-              sizes="(max-width: 680px) calc(100vw - 40px), (max-width: 1400px) 46vw, 600px"
-              alt="Sculpture ProDigital en métal bleu sur un bureau, dans un atelier lumineux"
-              fetchPriority="high"
-            />
+            {hero.image ? (
+              <img src={imageSrc(hero.image)} alt={hero.imageAlt} fetchPriority="high" />
+            ) : (
+              <img
+                src="/assets/brand/connexion-office.webp"
+                srcSet="/assets/brand/connexion-office-640.webp 640w, /assets/brand/connexion-office.webp 1254w"
+                sizes="(max-width: 680px) calc(100vw - 40px), (max-width: 1400px) 46vw, 600px"
+                alt={hero.imageAlt}
+                fetchPriority="high"
+              />
+            )}
           </div>
-          <div className="art-note"><span className="art-note-symbol"><ArrowUpRight size={20} /></span><div>Relier les idées.<br /><strong>Créer l’essentiel.</strong></div></div>
+          <div className="art-note"><span className="art-note-symbol"><ArrowUpRight size={20} /></span><div>{rich(hero.note)}</div></div>
           <div className="art-caption">
-            <span>DU CONCEPT AU CONCRET</span>
-            <span>ProDigital — Studio</span>
+            <span>{hero.captionLeft}</span>
+            <span>{hero.captionRight}</span>
           </div>
         </div>
-      </section>
-      <div id="home-offers" className="offer-strip container" aria-label="Nos domaines d’intervention">
-        <span>À VOS CÔTÉS,<br /><strong>À CHAQUE ÉTAPE.</strong></span>
-        {services.map((service) => <Link key={service.id} to={`/expertises/${service.id}`}><Icon name={service.icon} /><span>{service.name}<small>{service.tags.join(" · ")}</small></span><Arrow /></Link>)}
-      </div>
-      <section className="vision container">
-        <Eyebrow number="02">NOTRE VISION</Eyebrow>
+      </section>}
+      {offers.visible && <div id="home-offers" className="offer-strip container" aria-label="Nos domaines d’intervention">
+        <span>{rich(offers.label)}</span>
+        {services.map((service) => <Link key={service.id} to={`/expertises/${service.id}`}><Icon name={service.icon} /><span>{service.name}<small>{(service.tags || []).join(" · ")}</small></span><Arrow /></Link>)}
+      </div>}
+      {vision.visible && <section className="vision container">
+        <Eyebrow number="02">{vision.eyebrow}</Eyebrow>
         <div>
-          <h2>
-            Partir de vos usages.
-            <br className="mobile-break" /> Choisir <em>l’essentiel.</em>
-          </h2>
-          <p>
-            Avant de choisir une solution, nous cherchons à comprendre ce qui
-            fonctionne déjà et ce qui vous freine.
-            <br />
-            Ces observations guident les fonctionnalités, les contenus et les priorités du projet.
-          </p>
+          <h2>{rich(vision.title)}</h2>
+          <p>{rich(vision.text)}</p>
         </div>
-      </section>
-      <section className="expertises section dark">
+      </section>}
+      {expertises.visible && <section className="expertises section dark">
         <div className="container">
           <div className="section-heading split">
             <div>
-              <Eyebrow number="03">NOS EXPERTISES</Eyebrow>
-              <h2>
-                Trois expertises.
-                <br />
-                <em>Une même exigence.</em>
-              </h2>
+              <Eyebrow number="03">{expertises.eyebrow}</Eyebrow>
+              <h2>{rich(expertises.title)}</h2>
             </div>
-            <p>
-              Créer votre site, choisir vos outils
-              <br />
-              ou obtenir une assistance informatique.
-            </p>
+            <p>{rich(expertises.text)}</p>
           </div>
           <ServiceCards />
         </div>
-      </section>
-      <section className="section container home-solutions">
+      </section>}
+      {solutions.visible && <section className="section container home-solutions">
         <div className="section-heading split">
           <div>
-            <Eyebrow number="04">NOS FUTURS OUTILS</Eyebrow>
-            <h2>
-              Des usages concrets.
-              <br />
-              <em>Des logiciels à venir.</em>
-            </h2>
+            <Eyebrow number="04">{solutions.eyebrow}</Eyebrow>
+            <h2>{rich(solutions.title)}</h2>
           </div>
           <div className="section-intro">
-            <p>
-              Suivi des clients, assistance informatique, procédures et facturation :
-              découvrez les usages envisagés pour nos futurs logiciels
-              et partagez les difficultés que vous aimeriez résoudre.
-            </p>
+            <p>{rich(solutions.text)}</p>
             <Link className="quiet-link" to="/solutions">
-              Tous les logiciels à venir <Arrow />
+              {solutions.linkLabel} <Arrow />
             </Link>
           </div>
         </div>
@@ -783,31 +771,37 @@ function Home() {
             ))}
         </div>
         <div className="catalog-footer">
-          <span>Quel outil serait utile à votre équipe ? Découvrez les projets envisagés.</span>
+          <span>{solutions.footerText}</span>
           <Button to="/solutions" secondary>
-            Explorer nos futurs logiciels
+            {solutions.buttonLabel}
           </Button>
         </div>
-      </section>
-      <Method />
-      <section className="section container home-formations">
+      </section>}
+      <Method content={method} />
+      {work.visible && featuredWork.length > 0 && <section className="section container home-realisations">
         <div className="section-heading split">
           <div>
-            <Eyebrow number="06">NOS FORMATIONS</Eyebrow>
-            <h2>
-              Apprendre vite.
-              <br />
-              <em>Payer peu.</em>
-            </h2>
+            <Eyebrow number="★">{work.eyebrow}</Eyebrow>
+            <h2>{rich(work.title)}</h2>
           </div>
           <div className="section-intro">
-            <p>
-              Web, bureautique, sécurité, IA et assistance IT :
-              des formations courtes conçues avec l’assistance de l’IA,
-              proposées à tarif accessible.
-            </p>
+            <Link className="quiet-link" to="/realisations">
+              {work.linkLabel} <Arrow />
+            </Link>
+          </div>
+        </div>
+        <RealisationList items={featuredWork} cardLabel={workPage.heading.cardLabel} />
+      </section>}
+      {training.visible && <section className="section container home-formations">
+        <div className="section-heading split">
+          <div>
+            <Eyebrow number="06">{training.eyebrow}</Eyebrow>
+            <h2>{rich(training.title)}</h2>
+          </div>
+          <div className="section-intro">
+            <p>{rich(training.text)}</p>
             <Link className="quiet-link" to="/formations">
-              Tout le catalogue <Arrow />
+              {training.linkLabel} <Arrow />
             </Link>
           </div>
         </div>
@@ -820,12 +814,13 @@ function Home() {
             ))}
         </div>
         <div className="catalog-footer">
-          <span>Des contenus clairs, créés avec l’IA, pour monter en compétence sans budget élevé.</span>
+          <span>{training.footerText}</span>
           <Button to="/formations" secondary>
-            Explorer les formations
+            {training.buttonLabel}
           </Button>
         </div>
-      </section>
+      </section>}
+      <FaqSection target="page:accueil" />
       <ContactBand />
     </>
   );
@@ -833,11 +828,12 @@ function Home() {
 
 function Catalog() {
   const { products } = useCatalog();
+  const { heading, help, search } = usePage("solutions").sections;
   const [params, setParams] = useSearchParams();
   const query = params.get("q") || "";
-  const category = params.get("categorie") || "Tous les usages";
+  const category = params.get("categorie") || search.allLabel;
   const categories = [
-    "Tous les usages",
+    search.allLabel,
     ...new Set(products.map((p) => p.category)),
   ];
   const normalize = (value) =>
@@ -847,7 +843,7 @@ function Catalog() {
       .toLowerCase();
   const filtered = products.filter(
     (p) =>
-      (category === "Tous les usages" || p.category === category) &&
+      (category === search.allLabel || p.category === category) &&
       normalize(`${p.name} ${p.category} ${p.description}`).includes(
         normalize(query),
       ),
@@ -867,19 +863,12 @@ function Catalog() {
   }
   return (
     <>
-      <Breadcrumb items={[{ label: "Nos logiciels" }]} />
+      <Breadcrumb items={[{ label: crumb("solutions") }]} />
       <section className="container page-heading catalog-heading">
-        <Eyebrow number="LE CATALOGUE">LOGICIELS À VENIR</Eyebrow>
-        <h1>
-          Nos futurs logiciels,
-          <br />
-          <em>vos usages en tête.</em>
-        </h1>
-        <p>
-          Relation client, assistance informatique, partage des connaissances et facturation.
-          <br className="desktop-break" /> Ces logiciels sont en préparation et ne sont pas encore disponibles.
-        </p>
-        <div className="catalog-notice"><span className="availability"><i />Logiciels à venir</span><span>Les aperçus illustrent des fonctionnalités envisagées. Aucune date de lancement n’est annoncée pour le moment.</span></div>
+        <Eyebrow number="LE CATALOGUE">{heading.eyebrow}</Eyebrow>
+        <h1>{rich(heading.title)}</h1>
+        <p>{rich(heading.text)}</p>
+        <div className="catalog-notice"><span className="availability"><i />{heading.badge}</span><span>{heading.notice}</span></div>
       </section>
       <section className="container catalog-content">
         <div className="catalog-controls">
@@ -888,13 +877,13 @@ function Catalog() {
             <input
               type="search"
               aria-label="Rechercher un logiciel"
-              placeholder="Rechercher un logiciel, un usage…"
+              placeholder={search.placeholder}
               value={query}
               onChange={(e) => change("q", e.target.value)}
             />
           </label>
           <span className="result-count" aria-live="polite">
-            {filtered.length} logiciel{filtered.length !== 1 ? "s" : ""} à venir
+            {(filtered.length === 1 ? search.countOne : search.countMany).replace("{n}", filtered.length)}
           </span>
         </div>
         <div className="filter-list" aria-label="Filtrer par usage">
@@ -904,7 +893,7 @@ function Catalog() {
               className={category === c ? "filter active" : "filter"}
               aria-pressed={category === c}
               onClick={() =>
-                change("categorie", c === "Tous les usages" ? "" : c)
+                change("categorie", c === search.allLabel ? "" : c)
               }
             >
               {c}
@@ -920,10 +909,10 @@ function Catalog() {
         ) : (
           <div className="empty-state">
             <Search />
-            <h2>Aucun logiciel ne correspond à votre recherche.</h2>
-            <p>Essayez un autre mot-clé ou élargissez les filtres.</p>
+            <h2>{search.emptyTitle}</h2>
+            <p>{search.emptyText}</p>
             <button className="button" onClick={() => setParams({})}>
-              Réinitialiser la recherche <ArrowRight size={18} />
+              {search.resetLabel} <ArrowRight size={18} />
             </button>
           </div>
         )}
@@ -956,32 +945,32 @@ function Catalog() {
             </button>
           </nav>
         )}
-        <div className="catalog-help">
+        {help.visible && <div className="catalog-help">
           <Icon name="workflow" />
           <div>
-            <h2>Votre besoin sort du cadre ?</h2>
-            <p>
-              Parlons de vos outils, de vos usages et de ce que vous souhaitez
-              simplifier.
-            </p>
+            <h2>{help.title}</h2>
+            <p>{rich(help.text)}</p>
           </div>
-          <Button secondary>Échangeons</Button>
-        </div>
+          <Button secondary>{help.buttonLabel}</Button>
+        </div>}
       </section>
+      <FaqSection target="page:solutions" />
       <ContactBand />
     </>
   );
 }
 function ProductDetail() {
   const { products } = useCatalog();
+  const { hero, features, disclaimer, related } = usePage("solution-detail").sections;
   const { id } = useParams();
   const product = products.find((p) => p.id === id);
   if (!product) return <NotFound />;
+  const links = (product.links || []).filter((l) => l && l.label && safeHref(l.url));
   return (
     <>
       <Breadcrumb
         items={[
-          { label: "Nos logiciels", to: "/solutions" },
+          { label: crumb("solutions"), to: "/solutions" },
           { label: product.name },
         ]}
       />
@@ -993,52 +982,47 @@ function ProductDetail() {
             <em>{product.tagline}</em>
           </h2>
           <p>{product.description}</p>
+          {product.price && <p className="expertise-price">{product.price}</p>}
           <Button to={`/contact?solution=${encodeURIComponent(product.name)}`}>
-            Partager mon besoin
+            {hero.ctaLabel}
           </Button>
+          {safeHref(product.appUrl) && <a className="quiet-link product-app-link" href={safeHref(product.appUrl)} target="_blank" rel="noopener noreferrer">{hero.appLinkLabel} <ArrowUpRight size={16} /></a>}
         </div>
         <div className="detail-preview">
-          <ProductPreview type={product.type} large />
-          <span className="preview-label">
-            Interface illustrative · données de démonstration
-          </span>
+          {product.image ? <img className="detail-visual" src={product.image} alt={product.imageAlt || ""} /> : <ProductPreview type={product.type} large />}
+          {!product.available && <span className="preview-label">
+            {hero.previewLabel}
+          </span>}
         </div>
       </section>
-      <section className="container detail-grid section">
+      {features.visible && <section className="container detail-grid section">
         <div>
-          <Eyebrow number="01">FONCTIONNALITÉS ENVISAGÉES</Eyebrow>
-          <h2>
-            Pour quels usages,
-            <br />
-            <em>pour quelles équipes ?</em>
-          </h2>
+          <Eyebrow number="01">{features.eyebrow}</Eyebrow>
+          <h2>{rich(features.title)}</h2>
           <p>{product.audience}</p>
         </div>
         <div className="feature-list">
-          {product.features.map((feature, i) => (
+          {(product.features || []).map((feature, i) => (
             <div key={feature}>
-              <span>0{i + 1}</span>
+              <span>{String(i + 1).padStart(2, "0")}</span>
               <h3>{feature}</h3>
               <Check size={20} />
             </div>
           ))}
         </div>
-      </section>
-      <section className="container product-disclaimer">
+      </section>}
+      {links.length > 0 && <section className="container product-links">
+        {links.map((l, i) => <a key={`${l.url}-${i}`} className="quiet-link" href={safeHref(l.url)} {...(/^https?:/i.test(l.url) ? { target: "_blank", rel: "noopener noreferrer" } : {})}>{l.label} <ArrowUpRight size={16} /></a>)}
+      </section>}
+      {disclaimer.visible && !product.available && <section className="container product-disclaimer">
         <CircleHelp />
-        <p>
-          Ce logiciel n’est pas encore disponible. Les interfaces et les données sont illustratives ;
-          les fonctionnalités envisagées peuvent évoluer.
-          Vous pouvez nous contacter pour expliquer vos usages et contribuer à la réflexion.
-        </p>
-      </section>
-      <section className="container section">
+        <p>{rich(disclaimer.text)}</p>
+      </section>}
+      {related.visible && <section className="container section">
         <div className="section-heading split">
-          <h2>
-            À découvrir <em>aussi.</em>
-          </h2>
+          <h2>{rich(related.title)}</h2>
           <Link to="/solutions" className="quiet-link">
-            Tous les logiciels à venir <Arrow />
+            {related.linkLabel} <Arrow />
           </Link>
         </div>
         <div className="related-grid">
@@ -1058,18 +1042,20 @@ function ProductDetail() {
               </Link>
             ))}
         </div>
-      </section>
+      </section>}
+      <FaqSection target={`saas:${product.id}`} />
       <ContactBand />
     </>
   );
 }
 function FormationsCatalog() {
   const { formations } = useCatalog();
+  const { heading, help, search } = usePage("formations").sections;
   const [params, setParams] = useSearchParams();
   const query = params.get("q") || "";
-  const category = params.get("categorie") || "Tous les thèmes";
+  const category = params.get("categorie") || search.allLabel;
   const categories = [
-    "Tous les thèmes",
+    search.allLabel,
     ...new Set(formations.map((f) => f.category)),
   ];
   const normalize = (value) =>
@@ -1079,7 +1065,7 @@ function FormationsCatalog() {
       .toLowerCase();
   const filtered = formations.filter(
     (f) =>
-      (category === "Tous les thèmes" || f.category === category) &&
+      (category === search.allLabel || f.category === category) &&
       normalize(`${f.name} ${f.category} ${f.description}`).includes(
         normalize(query),
       ),
@@ -1099,28 +1085,17 @@ function FormationsCatalog() {
   }
   return (
     <>
-      <Breadcrumb items={[{ label: "Formations" }]} />
+      <Breadcrumb items={[{ label: crumb("formations") }]} />
       <section className="container page-heading catalog-heading">
-        <Eyebrow number="LE CATALOGUE">FORMATIONS</Eyebrow>
-        <h1>
-          Monter en compétence,
-          <br />
-          <em>sans se ruiner.</em>
-        </h1>
-        <p>
-          Web, bureautique, sécurité, IA et assistance IT.
-          <br className="desktop-break" /> Des formations courtes, conçues avec
-          l’assistance de l’IA, proposées à petit prix.
-        </p>
+        <Eyebrow number="LE CATALOGUE">{heading.eyebrow}</Eyebrow>
+        <h1>{rich(heading.title)}</h1>
+        <p>{rich(heading.text)}</p>
         <div className="catalog-notice">
           <span className="availability price">
             <i />
-            À partir de 19 €
+            {heading.badge}
           </span>
-          <span>
-            Contenus créés avec l’assistance de l’IA pour rester clairs, à jour
-            et accessibles. Format en ligne, à votre rythme.
-          </span>
+          <span>{heading.notice}</span>
         </div>
       </section>
       <section className="container catalog-content">
@@ -1130,13 +1105,13 @@ function FormationsCatalog() {
             <input
               type="search"
               aria-label="Rechercher une formation"
-              placeholder="Rechercher une formation, un thème…"
+              placeholder={search.placeholder}
               value={query}
               onChange={(e) => change("q", e.target.value)}
             />
           </label>
           <span className="result-count" aria-live="polite">
-            {filtered.length} formation{filtered.length !== 1 ? "s" : ""}
+            {(filtered.length === 1 ? search.countOne : search.countMany).replace("{n}", filtered.length)}
           </span>
         </div>
         <div className="filter-list" aria-label="Filtrer par thème">
@@ -1146,7 +1121,7 @@ function FormationsCatalog() {
               className={category === c ? "filter active" : "filter"}
               aria-pressed={category === c}
               onClick={() =>
-                change("categorie", c === "Tous les thèmes" ? "" : c)
+                change("categorie", c === search.allLabel ? "" : c)
               }
             >
               {c}
@@ -1162,10 +1137,10 @@ function FormationsCatalog() {
         ) : (
           <div className="empty-state">
             <Search />
-            <h2>Aucune formation ne correspond à votre recherche.</h2>
-            <p>Essayez un autre mot-clé ou élargissez les filtres.</p>
+            <h2>{search.emptyTitle}</h2>
+            <p>{search.emptyText}</p>
             <button className="button" onClick={() => setParams({})}>
-              Réinitialiser la recherche <ArrowRight size={18} />
+              {search.resetLabel} <ArrowRight size={18} />
             </button>
           </div>
         )}
@@ -1198,32 +1173,37 @@ function FormationsCatalog() {
             </button>
           </nav>
         )}
-        <div className="catalog-help">
+        {help.visible && <div className="catalog-help">
           <Icon name="graduation" />
           <div>
-            <h2>Besoin d’une formation sur mesure ?</h2>
-            <p>
-              Nous pouvons adapter un parcours à votre niveau, votre outil ou
-              votre équipe.
-            </p>
+            <h2>{help.title}</h2>
+            <p>{rich(help.text)}</p>
           </div>
-          <Button secondary>Échangeons</Button>
-        </div>
+          <Button secondary>{help.buttonLabel}</Button>
+        </div>}
       </section>
+      <FaqSection target="page:formations" />
       <ContactBand />
     </>
   );
 }
+/** Liste simple (objectifs, prérequis) : texte par ligne ou tableau. */
+const asList = (value) => (Array.isArray(value) ? value : String(value ?? "").split("\n")).map((x) => (typeof x === "string" ? x.trim() : x)).filter(Boolean);
 function FormationDetail() {
   const { formations } = useCatalog();
+  const { hero, program, details, disclaimer, related } = usePage("formation-detail").sections;
   const { id } = useParams();
   const formation = formations.find((f) => f.id === id);
   if (!formation) return <NotFound />;
+  const objectives = asList(formation.objectives);
+  const prerequisites = asList(formation.prerequisites);
+  // Programme détaillé : modules { title, description } ou intitulés simples.
+  const modules = (Array.isArray(formation.program) ? formation.program : []).map((m) => (typeof m === "string" ? m : m && m.title ? { title: String(m.title), description: String(m.description ?? "") } : null)).filter(Boolean);
   return (
     <>
       <Breadcrumb
         items={[
-          { label: "Formations", to: "/formations" },
+          { label: crumb("formations"), to: "/formations" },
           { label: formation.name },
         ]}
       />
@@ -1246,55 +1226,65 @@ function FormationDetail() {
               <Clock3 size={16} /> {formation.duration}
             </span>
             <span>{formation.format}</span>
+            {formation.level && <span>{formation.level}</span>}
           </p>
           <Button
             to={`/contact?formation=${encodeURIComponent(formation.name)}`}
           >
-            Demander cette formation
+            {hero.ctaLabel}
           </Button>
         </div>
         <div className="detail-preview">
-          <FormationPreview formation={formation} large />
+          {formation.image ? <img className="detail-visual" src={formation.image} alt={formation.imageAlt || ""} /> : <FormationPreview formation={formation} large />}
           <span className="preview-label">
-            Parcours illustratif · contenu assisté par IA
+            {hero.previewLabel}
           </span>
         </div>
       </section>
-      <section className="container detail-grid section">
+      {program.visible && <section className="container detail-grid section">
         <div>
-          <Eyebrow number="01">AU PROGRAMME</Eyebrow>
-          <h2>
-            Ce que vous
-            <br />
-            <em>allez apprendre.</em>
-          </h2>
+          <Eyebrow number="01">{program.eyebrow}</Eyebrow>
+          <h2>{rich(program.title)}</h2>
           <p>{formation.audience}</p>
         </div>
         <div className="feature-list">
-          {formation.features.map((feature, i) => (
+          {(formation.features || []).map((feature, i) => (
             <div key={feature}>
-              <span>0{i + 1}</span>
+              <span>{String(i + 1).padStart(2, "0")}</span>
               <h3>{feature}</h3>
               <Check size={20} />
             </div>
           ))}
         </div>
-      </section>
-      <section className="container product-disclaimer">
+      </section>}
+      {details.visible && (objectives.length > 0 || prerequisites.length > 0) && <section className="container detail-grid section formation-goals">
+        {objectives.length > 0 && <div>
+          <Eyebrow number="02">{details.objectivesTitle}</Eyebrow>
+          <ul className="questions-list">{objectives.map((o) => <li key={o}><Check aria-hidden="true" /><span>{o}</span></li>)}</ul>
+        </div>}
+        {prerequisites.length > 0 && <div>
+          <Eyebrow number="03">{details.prerequisitesTitle}</Eyebrow>
+          <ul className="questions-list">{prerequisites.map((o) => <li key={o}><Check aria-hidden="true" /><span>{o}</span></li>)}</ul>
+        </div>}
+      </section>}
+      {details.visible && modules.length > 0 && <section className="section dark">
+        <div className="container detail-grid">
+          <div>
+            <Eyebrow number="04">{details.modulesTitle}</Eyebrow>
+            <h2>{formation.name}</h2>
+          </div>
+          <FeatureList items={modules} />
+        </div>
+      </section>}
+      {disclaimer.visible && <section className="container product-disclaimer">
         <CircleHelp />
-        <p>
-          Cette formation est conçue avec l’assistance de l’IA pour rester claire
-          et accessible. Le contenu peut évoluer. Contactez-nous pour confirmer
-          le tarif, le format et l’accès.
-        </p>
-      </section>
-      <section className="container section">
+        <p>{rich(disclaimer.text)}</p>
+      </section>}
+      {related.visible && <section className="container section">
         <div className="section-heading split">
-          <h2>
-            À découvrir <em>aussi.</em>
-          </h2>
+          <h2>{rich(related.title)}</h2>
           <Link to="/formations" className="quiet-link">
-            Toutes les formations <Arrow />
+            {related.linkLabel} <Arrow />
           </Link>
         </div>
         <div className="related-grid">
@@ -1314,210 +1304,151 @@ function FormationDetail() {
               </Link>
             ))}
         </div>
-      </section>
+      </section>}
+      <FaqSection target={`formations:${formation.id}`} />
       <ContactBand />
     </>
   );
 }
 function ExpertiseIndex() {
+  const { intro, domains, panels, situations, method, contact } = usePage("expertises").sections;
+  const { services } = useCatalog();
   return (
     <>
-      <Breadcrumb items={[{ label: "Nos expertises" }]} />
-      <section className="container page-heading expertise-intro">
-        <Eyebrow number="LE SAVOIR-FAIRE">WEB & IT</Eyebrow>
-        <h1>
-          De l’idée
-          <br />
-          <em>au quotidien.</em>
-        </h1>
-        <p>
-          De la création de votre site internet à l’accompagnement de votre
-          environnement informatique, ProDigital vous aide à construire,
-          optimiser et maintenir des solutions adaptées à vos besoins.
-        </p>
-        <p>
-          Trois domaines d’expertise, un même objectif : simplifier votre
-          quotidien et accompagner le développement de votre activité.
-        </p>
-      </section>
-      <section className="dark section">
+      <Breadcrumb items={[{ label: crumb("expertises") }]} />
+      {intro.visible && <section className="container page-heading expertise-intro">
+        <Eyebrow number="LE SAVOIR-FAIRE">{intro.eyebrow}</Eyebrow>
+        <h1>{rich(intro.title)}</h1>
+        {paragraphs(intro.text).map((p, i) => <p key={i}>{rich(p)}</p>)}
+      </section>}
+      {domains.visible && <section className="dark section">
         <div className="container">
           <div className="section-heading split">
             <div>
-              <Eyebrow number="01">TROIS DOMAINES</Eyebrow>
-              <h2>
-                Des expertises concrètes.
-                <br />
-                <em>Des prestations claires.</em>
-              </h2>
+              <Eyebrow number="01">{domains.eyebrow}</Eyebrow>
+              <h2>{rich(domains.title)}</h2>
             </div>
-            <p>
-              Choisissez le domaine qui correspond à votre besoin,
-              <br className="desktop-break" /> puis découvrez le détail des prestations.
-            </p>
+            <p>{rich(domains.text)}</p>
           </div>
           <ServiceCards />
         </div>
-      </section>
-      <section className="section container expertise-panels">
-        {services.map((service) => (
+      </section>}
+      {panels.visible && <section className="section container expertise-panels">
+        {services.map((service, i) => (
           <article className="expertise-panel" key={service.id}>
             <div className="expertise-panel-copy">
-              <Eyebrow number={service.number}>NOTRE EXPERTISE</Eyebrow>
+              <Eyebrow number={serviceNumber(service, i)}>{service.category || panels.eyebrow}</Eyebrow>
               <h2>{service.name}</h2>
               <p className="expertise-panel-lead">
                 <em>{service.short}</em>
               </p>
               <p>{service.description}</p>
+              {service.price && <p className="expertise-price">{service.price}</p>}
               <div className="expertise-panel-actions">
                 <Button
                   to={`/expertises/${service.id}`}
                   secondary
                   className="expertise-panel-cta"
                 >
-                  Voir le détail
+                  {panels.ctaLabel}
                 </Button>
                 {service.id === "conseil-it" && (
                   <Link className="quiet-link" to="/formations">
-                    Catalogue de formations <Arrow />
+                    {panels.formationsLabel} <Arrow />
                   </Link>
                 )}
               </div>
             </div>
-            <FeatureList items={service.deliverables} />
+            <FeatureList items={service.deliverables || []} />
           </article>
         ))}
-      </section>
-      <section className="section container expertise-situations">
+      </section>}
+      {situations.visible && <section className="section container expertise-situations">
         <div className="section-heading">
-          <Eyebrow number="02">VOTRE SITUATION</Eyebrow>
-          <h2>
-            Des solutions adaptées
-            <br />
-            <em>à votre réalité.</em>
-          </h2>
+          <Eyebrow number="02">{situations.eyebrow}</Eyebrow>
+          <h2>{rich(situations.title)}</h2>
         </div>
         <div className="situations-grid">
-          {expertiseSituations.map((situation, i) => (
-            <div className="situation-item" key={situation.id}>
-              <span className="step-index">0{i + 1}</span>
+          {situations.items.map((situation, i) => (
+            <div className="situation-item" key={`${situation.title}-${i}`}>
+              <span className="step-index">{String(i + 1).padStart(2, "0")}</span>
               <h3>{situation.title}</h3>
               <p>{situation.description}</p>
             </div>
           ))}
         </div>
-      </section>
-      <Method
-        number="03"
-        steps={[
-          [
-            "Comprendre",
-            "Identifier les objectifs, les contraintes et les besoins.",
-          ],
-          [
-            "Proposer",
-            "Définir une solution adaptée avec un périmètre clair.",
-          ],
-          [
-            "Réaliser",
-            "Mettre en œuvre, vérifier et livrer la prestation.",
-          ],
-          [
-            "Accompagner",
-            "Assurer le suivi convenu et les évolutions nécessaires.",
-          ],
-        ]}
-      />
-      <ContactBand
-        eyebrowNumber="ET MAINTENANT ?"
-        eyebrow="PRENONS CONTACT"
-        title={
-          <>
-            Parlons de votre
-            <br />
-            <em>prochain projet.</em>
-          </>
-        }
-        description="Un site à créer, une question informatique ou un besoin d’accompagnement ? Présentez-nous votre situation et échangeons sur les solutions envisageables."
-        buttonLabel="Parlons de votre projet"
-        to="/contact"
-      />
+      </section>}
+      <Method number="03" content={method} />
+      <FaqSection target="page:expertises" />
+      <ContactBand content={contact} />
     </>
   );
 }
 function ServiceDetail() {
   const { id } = useParams();
-  const service = services.find((s) => s.id === id);
+  const { services, realisations = [] } = useCatalog();
+  const { hero, included, questions } = usePage("expertise-detail").sections;
+  const workPage = usePage("realisations").sections;
+  const workHome = usePage("accueil").sections.realisations;
+  const relatedWork = realisations.filter((r) => (r.services || []).includes(id));
+  const index = services.findIndex((s) => s.id === id);
+  const service = services[index];
   if (!service) return <NotFound />;
+  const contactLink = `/contact?service=${encodeURIComponent(service.name)}`;
   return (
     <>
       <Breadcrumb
         items={[
-          { label: "Expertises", to: "/expertises" },
+          { label: crumb("expertisesParent"), to: "/expertises" },
           { label: service.name },
         ]}
       />
       <section className="container service-hero">
         <div>
-          <Eyebrow number={service.number}>NOTRE EXPERTISE</Eyebrow>
+          <Eyebrow number={serviceNumber(service, index)}>{service.category || hero.eyebrow}</Eyebrow>
           <h1>{service.name}</h1>
           <h2>
             <em>{service.short}</em>
           </h2>
           <p>{service.description}</p>
-          <Button to={`/contact?service=${encodeURIComponent(service.name)}`}>
-            Parlons de votre besoin
+          {service.price && <p className="expertise-price">{service.price}</p>}
+          <Button to={contactLink}>
+            {hero.ctaLabel}
           </Button>
         </div>
         <div className="service-photo">
-          <img
-            src={
-              id === "creation-web" ? "/assets/photos/developpement-web.jpg" :
-              id === "conseil-it" ? "/assets/photos/conseil-informatique.jpg" :
-              "/assets/photos/assistance-informatique.jpg"
-            }
-            srcSet={
-              id === "creation-web" ? "/assets/photos/developpement-web-640.jpg 640w, /assets/photos/developpement-web.jpg 1600w" :
-              id === "conseil-it" ? "/assets/photos/conseil-informatique-640.jpg 640w, /assets/photos/conseil-informatique.jpg 1600w" :
-              "/assets/photos/assistance-informatique-640.jpg 640w, /assets/photos/assistance-informatique.jpg 1600w"
-            }
-            sizes="(max-width: 760px) 90vw, 45vw"
-            alt={
-              id === "creation-web" ? "Développement d’un site web : code affiché sur un ordinateur portable et un écran" :
-              id === "conseil-it" ? "Deux professionnels examinent un besoin autour d’un ordinateur et de notes" :
-              "Professionnelle équipée d’un casque pour une assistance à distance sur ordinateur"
-            }
-          />
+          {service.image ? (
+            <img src={service.image} sizes="(max-width: 760px) 90vw, 45vw" alt={service.imageAlt || ""} />
+          ) : (
+            <img
+              src={service.photo || "/assets/photos/collaboration.jpg"}
+              srcSet={service.photo ? service.photoSrcSet : "/assets/photos/collaboration-640.jpg 640w, /assets/photos/collaboration.jpg 1600w"}
+              sizes="(max-width: 760px) 90vw, 45vw"
+              alt={service.imageAlt || ""}
+            />
+          )}
           <span>
             <Icon name={service.icon} /> {service.name}
           </span>
         </div>
       </section>
-      <section className="section dark">
+      {included.visible && <section className="section dark">
         <div className="container detail-grid">
           <div>
-            <Eyebrow number="L’ACCOMPAGNEMENT">DU CADRAGE À L’ACTION</Eyebrow>
-            <h2>
-              Ce que comprend
-              <br />
-              <em>l’accompagnement.</em>
-            </h2>
+            <Eyebrow number={included.eyebrowNumber}>{included.eyebrow}</Eyebrow>
+            <h2>{rich(included.title)}</h2>
           </div>
-          <FeatureList items={service.deliverables} />
+          <FeatureList items={service.deliverables || []} />
         </div>
-      </section>
-      <section className="container section detail-grid questions-section">
+      </section>}
+      {questions.visible && <section className="container section detail-grid questions-section">
         <div className="questions-heading">
-          <Eyebrow number="03">PASSER À L’ACTION</Eyebrow>
-          <h2>
-            Ça vous
-            <br />
-            <em>parle ?</em>
-          </h2>
+          <Eyebrow number="03">{questions.eyebrow}</Eyebrow>
+          <h2>{rich(questions.title)}</h2>
         </div>
         <div className="questions">
           <ul className="questions-list">
-            {service.questions.map((q) => (
+            {(service.questions || []).map((q) => (
               <li key={q}>
                 <Check aria-hidden="true" />
                 <span>{q}</span>
@@ -1525,73 +1456,156 @@ function ServiceDetail() {
             ))}
           </ul>
           <div className="questions-actions">
-            <Button to={`/contact?service=${encodeURIComponent(service.name)}`}>
-              Discutons-en
+            <Button to={contactLink}>
+              {questions.ctaLabel}
             </Button>
             {service.id === "conseil-it" ? (
               <Link className="quiet-link" to="/formations">
-                Voir le catalogue de formations <Arrow />
+                {questions.formationsLabel} <Arrow />
               </Link>
             ) : (
               <Link className="quiet-link" to="/expertises">
-                Toutes nos expertises <Arrow />
+                {questions.backLabel} <Arrow />
               </Link>
             )}
           </div>
         </div>
+      </section>}
+      {relatedWork.length > 0 && <section className="container section">
+        <div className="section-heading split">
+          <div>
+            <Eyebrow number="★">{workPage.heading.eyebrowNumber}</Eyebrow>
+            <h2>{service.name}</h2>
+          </div>
+          <Link to="/realisations" className="quiet-link">{workHome.linkLabel} <Arrow /></Link>
+        </div>
+        <RealisationList items={relatedWork} cardLabel={workPage.heading.cardLabel} />
+      </section>}
+      <FaqSection target={`services:${service.id}`} />
+      <ContactBand />
+    </>
+  );
+}
+/** Liste de réalisations (mise en page de l'ancienne page Projets). */
+function RealisationList({ items, cardLabel }) {
+  return (
+    <div className="project-list">
+      {items.map((p, i) => (
+        <Link key={p.id} className="project-list-item" to={`/realisations/${p.id}`}>
+          <div>
+            <Eyebrow number={String(i + 1).padStart(2, "0")}>{p.category || "RÉALISATION"}</Eyebrow>
+            <h2>{p.name}</h2>
+            <p>{p.description}</p>
+            <span className="text-link">
+              {cardLabel} <Arrow />
+            </span>
+          </div>
+          {p.image && <img src={p.image} alt={p.imageAlt || ""} decoding="async" loading="lazy" />}
+        </Link>
+      ))}
+    </div>
+  );
+}
+function Realisations() {
+  const { realisations = [] } = useCatalog();
+  const { heading } = usePage("realisations").sections;
+  // Mises en avant d'abord, puis l'ordre d'affichage.
+  const items = [...realisations.filter((r) => r.featured), ...realisations.filter((r) => !r.featured)];
+  if (!items.length) return <NotFound />;
+  return (
+    <>
+      <Breadcrumb items={[{ label: crumb("realisations") }]} />
+      {heading.visible && <section className="container page-heading">
+        <Eyebrow number={heading.eyebrowNumber}>{heading.eyebrow}</Eyebrow>
+        <h1>{rich(heading.title)}</h1>
+        <p>{rich(heading.text)}</p>
+      </section>}
+      <section className="container">
+        <RealisationList items={items} cardLabel={heading.cardLabel} />
       </section>
+      <FaqSection target="page:realisations" />
+      <ContactBand />
+    </>
+  );
+}
+function RealisationDetail() {
+  const { realisations = [], services } = useCatalog();
+  const { detail } = usePage("realisations").sections;
+  const { id } = useParams();
+  const project = realisations.find((p) => p.id === id);
+  if (!project) return <NotFound />;
+  const related = services.filter((s) => (project.services || []).includes(s.id));
+  const technologies = project.technologies || [];
+  const choices = project.choices || [];
+  return (
+    <>
+      <Breadcrumb items={[{ label: crumb("realisations"), to: "/realisations" }, { label: project.name }]} />
+      <section className="container page-heading">
+        <Eyebrow number={project.client || "RÉALISATION"}>{project.category}</Eyebrow>
+        <h1>{project.name}</h1>
+        <p>{project.description}</p>
+        {safeHref(project.url) && <a className="quiet-link" href={safeHref(project.url)} target="_blank" rel="noopener noreferrer">{detail.linkLabel} <ArrowUpRight size={16} /></a>}
+      </section>
+      {project.image && (
+        <div className="container case-image">
+          <img src={project.image} alt={project.imageAlt || ""} />
+        </div>
+      )}
+      {(project.challenge || choices.length > 0) && <section className="container section detail-grid">
+        <div>
+          {project.title && <Eyebrow number="L’INTENTION">{project.title}</Eyebrow>}
+          <h2>{rich(detail.choicesTitle)}</h2>
+          {project.challenge && <p>{project.challenge}</p>}
+        </div>
+        <FeatureList items={choices} />
+      </section>}
+      {(technologies.length > 0 || related.length > 0) && <section className="container section detail-grid">
+        {technologies.length > 0 && <div>
+          <Eyebrow number="01">{detail.technologiesLabel}</Eyebrow>
+          <div className="service-tags">{technologies.map((t) => <span key={t}>{t}</span>)}</div>
+        </div>}
+        {related.length > 0 && <div>
+          <Eyebrow number="02">{detail.servicesLabel}</Eyebrow>
+          <ul className="questions-list">
+            {related.map((s) => <li key={s.id}><Check aria-hidden="true" /><Link to={`/expertises/${s.id}`}>{s.name}</Link></li>)}
+          </ul>
+        </div>}
+      </section>}
+      <FaqSection target={`realisations:${project.id}`} />
       <ContactBand />
     </>
   );
 }
 function Studio() {
+  const { hero, method, values } = usePage("studio").sections;
   return (
     <>
-      <Breadcrumb items={[{ label: "Le studio" }]} />
-      <section className="container studio-hero">
+      <Breadcrumb items={[{ label: crumb("studio") }]} />
+      {hero.visible && <section className="container studio-hero">
         <div>
-          <Eyebrow number="PRODIGITAL">STUDIO DIGITAL & IT</Eyebrow>
-          <h1>
-            Le web et l’informatique,
-            <br />
-            <em>
-              au service
-              <br />de vos usages.
-            </em>
-          </h1>
-          <p>
-            ProDigital réunit une équipe d’agents et de développeurs spécialisés
-            dans les interfaces web et les fonctionnalités côté serveur.
-            Nous nous appuyons sur plus de 8 ans d’expérience en développement web
-            et 5 ans en support informatique pour accompagner les indépendants,
-            les TPE, les PME et les groupes.
-          </p>
-          <Button secondary>Faisons connaissance</Button>
+          <Eyebrow number="PRODIGITAL">{hero.eyebrow}</Eyebrow>
+          <h1>{rich(hero.title)}</h1>
+          <p>{rich(hero.text)}</p>
+          <Button to={safeHref(hero.ctaLink) || "/contact"} secondary>{hero.ctaLabel}</Button>
         </div>
-        <img
-          src="/assets/photos/collaboration.jpg"
-          srcSet="/assets/photos/collaboration-640.jpg 640w, /assets/photos/collaboration.jpg 1600w"
-          sizes="(max-width: 760px) 90vw, 45vw"
-          alt="Photo d’illustration : collaboration autour de plusieurs ordinateurs portables"
-        />
-      </section>
-      <Method />
-      <section className="container section studio-values">
-        <Eyebrow number="NOTRE EXPÉRIENCE">AU CONTACT DES UTILISATEURS</Eyebrow>
-        <h2>
-          L’expérience du terrain.
-          <br />
-          <em>Le savoir à partager.</em>
-        </h2>
-        <p>
-          Notre expérience au sein de différentes directions des systèmes d’information
-          (DSI) nous a appris à comprendre les contraintes des équipes et les difficultés
-          des utilisateurs. Formés, diplômés et certifiés, nous associons ces compétences
-          à une approche pratique. Nos formations sur mesure permettent d’acquérir
-          des bases solides et d’approfondir les sujets de notre catalogue,
-          selon votre niveau et vos objectifs.
-        </p>
-      </section>
+        {hero.image ? (
+          <img src={imageSrc(hero.image)} alt={hero.imageAlt} />
+        ) : (
+          <img
+            src="/assets/photos/collaboration.jpg"
+            srcSet="/assets/photos/collaboration-640.jpg 640w, /assets/photos/collaboration.jpg 1600w"
+            sizes="(max-width: 760px) 90vw, 45vw"
+            alt={hero.imageAlt}
+          />
+        )}
+      </section>}
+      <Method content={method} />
+      {values.visible && <section className="container section studio-values">
+        <Eyebrow number="NOTRE EXPÉRIENCE">{values.eyebrow}</Eyebrow>
+        <h2>{rich(values.title)}</h2>
+        <p>{rich(values.text)}</p>
+      </section>}
+      <FaqSection target="page:studio" />
       <ContactBand />
     </>
   );
@@ -1599,6 +1613,8 @@ function Studio() {
 
 function Contact() {
   const [params] = useSearchParams();
+  const { hero, next } = usePage("contact").sections;
+  const { company } = useSite().sections;
   const initial =
     params.get("formation") ||
     params.get("solution") ||
@@ -1606,100 +1622,110 @@ function Contact() {
     "";
   return (
     <>
-      <Breadcrumb items={[{ label: "Contact" }]} />
+      <Breadcrumb items={[{ label: crumb("contact") }]} />
       <section className="container contact-page">
         <div className="contact-copy">
-          <Eyebrow number="PREMIER ÉCHANGE">FAISONS CONNAISSANCE</Eyebrow>
-          <h1>
-            Présentez-nous
-            <br />
-            <em>votre projet.</em>
-          </h1>
-          <p>
-            Décrivez ce que vous souhaitez créer ou améliorer, les outils déjà utilisés
-            et votre échéance si vous en avez une. Ces éléments nous aideront à
-            comprendre votre demande avant le premier échange.
-          </p>
-          <a className="contact-mail" href={`mailto:${contactEmail}`}>
+          {hero.visible && <>
+            <Eyebrow number="PREMIER ÉCHANGE">{hero.eyebrow}</Eyebrow>
+            <h1>{rich(hero.title)}</h1>
+            <p>{rich(hero.text, company.email)}</p>
+          </>}
+          <a className="contact-mail" href={`mailto:${company.email}`}>
             <Mail />
-            {contactEmail}
+            {company.email}
             <Arrow />
           </a>
-          <div className="contact-next">
-            <h3>Et ensuite ?</h3>
-            <p>
-              <span>01</span> Nous lisons votre message pour comprendre la demande.
-            </p>
-            <p>
-              <span>02</span> Nous précisons ensemble les objectifs et les contraintes.
-            </p>
-            <p>
-              <span>03</span> Nous déterminons si nous pouvons intervenir et dans quel périmètre.
-            </p>
-          </div>
+          {next.visible && <div className="contact-next">
+            <h3>{next.title}</h3>
+            {next.items.map((item, i) => (
+              <p key={i}>
+                <span>{String(i + 1).padStart(2, "0")}</span> {item.text}
+              </p>
+            ))}
+          </div>}
         </div>
         <ContactForm initialSubject={initial} />
       </section>
+      <FaqSection target="page:contact" />
     </>
   );
 }
 function Privacy() {
+  const { content } = usePage("confidentialite").sections;
+  const { company } = useSite().sections;
   return (
     <>
-      <Breadcrumb items={[{ label: "Confidentialité" }]} />
+      <Breadcrumb items={[{ label: crumb("privacy") }]} />
       <article className="container legal-page">
         <Eyebrow number="VOS DONNÉES">CONFIDENTIALITÉ</Eyebrow>
-        <h1>
-          Confidentialité
-          <br />
-          <em>et données personnelles.</em>
-        </h1>
-        <h2>Formulaire de contact</h2>
-        <p>
-          Lorsque vous envoyez le formulaire, les informations saisies
-          (identité, e-mail, entreprise, sujet, précisions et message) sont
-          transmises à ProDigital, enregistrées sur nos serveurs et dans notre
-          outil de suivi des demandes, puis signalées à notre équipe par
-          e-mail. Elles servent uniquement à traiter votre demande et à vous
-          répondre. Rien n’est transmis tant que vous n’avez pas cliqué sur
-          « Envoyer ma demande ».
-        </p>
-        <h2>Mesure d’audience</h2>
-        <p>
-          Cette version du site n’intègre pas d’outil publicitaire ni de mesure
-          d’audience ajouté par ProDigital. L’hébergement et les services de
-          messagerie peuvent traiter les données techniques nécessaires à leur
-          fonctionnement.
-        </p>
-        <h2>Nous contacter</h2>
-        <p>
-          Pour toute question relative à vos échanges ou à vos données, écrivez
-          à <a href={`mailto:${contactEmail}`}>{contactEmail}</a>.
-        </p>
+        <h1>{rich(content.title)}</h1>
+        {content.visible && content.blocks.map((block, i) => (
+          <React.Fragment key={i}>
+            {block.title && <h2>{block.title}</h2>}
+            {paragraphs(block.text).map((p, j) => <p key={j}>{rich(p, company.email)}</p>)}
+          </React.Fragment>
+        ))}
       </article>
     </>
   );
 }
 function NotFound() {
+  const { content } = usePage("page-introuvable").sections;
   return (
     <section className="container not-found">
-      <Eyebrow number="404">PAGE INTROUVABLE</Eyebrow>
-      <h1>
-        Reprenons
-        <br />
-        <em>le bon chemin.</em>
-      </h1>
-      <p>Cette page n’existe pas ou a changé d’adresse.</p>
-      <Button to="/">Revenir à l’accueil</Button>
+      <Eyebrow number="404">{content.eyebrow}</Eyebrow>
+      <h1>{rich(content.title)}</h1>
+      <p>{rich(content.text)}</p>
+      <Button to={safeHref(content.buttonLink) || "/"}>{content.buttonLabel}</Button>
     </section>
   );
 }
+/** Référence à un libellé du fil d'Ariane (Paramètres du site › Fil d'Ariane), résolue par Breadcrumb. */
+const crumb = (key) => ({ crumb: key });
+/** Titre et description publiés : page éditable, ou fiche (expertise, formation, logiciel) du catalogue. */
+export function seoOverride(pathname, catalog) {
+  const path = pathname.replace(/\/$/, "") || "/";
+  const page = SITE_PAGES.find((p) => p.path === path && !p.slug.endsWith("-detail"));
+  if (page && page.slug === "realisations") {
+    // Page sans pré-rendu : indexable dès qu'au moins une réalisation est publiée.
+    const c = readContent(definitionFor("realisations"), catalog.pages?.realisations);
+    if (!(catalog.realisations ?? []).length) return {};
+    return { title: c.seoTitle || "Réalisations — ProDigital", description: c.seoDescription || c.sections.heading.text.replace(/[*{}]/g, ""), found: true };
+  }
+  if (page) {
+    const c = readContent(definitionFor(page.slug), catalog.pages?.[page.slug]);
+    return { title: c.seoTitle, description: c.seoDescription };
+  }
+  const m = /^\/(expertises|formations|solutions|realisations)\/([^/]+)$/.exec(path);
+  if (!m) return {};
+  const list = { expertises: catalog.services, formations: catalog.formations, solutions: catalog.products, realisations: catalog.realisations }[m[1]] || [];
+  const item = list.find((x) => x.id === m[2]);
+  if (!item) return {};
+  const suffix = { formations: " — Formation", solutions: " — Logiciel en préparation", realisations: " — Réalisation" }[m[1]] ?? "";
+  return { title: item.seoTitle || `${item.name}${suffix} — ProDigital`, description: item.seoDescription || item.description || "", found: true };
+}
 function RouteEffects() {
   const { pathname } = useLocation();
+  const catalog = useCatalog();
+  const override = useMemo(() => seoOverride(pathname, catalog), [pathname, catalog]);
   useEffect(() => {
-    updateMetadata(pathname);
+    updateMetadata(pathname, override);
+  }, [pathname, override]);
+  useEffect(() => {
+    startTracking();
+    trackPage(pathname);
   }, [pathname]);
   return null;
+}
+/** Aperçu des brouillons depuis /admin : bandeau permanent, jamais affiché sur le site publié. */
+function PreviewBanner() {
+  const { preview } = useCatalog();
+  if (!preview.active) return null;
+  return (
+    <div className={`preview-banner${preview.error ? " is-error" : ""}`} role="status">
+      {preview.error ? `Aperçu indisponible : ${preview.error} Contenu publié affiché.` : "Aperçu — brouillons enregistrés, non publiés"}
+    </div>
+  );
 }
 export function Shell() {
   const location = useLocation();
@@ -1707,6 +1733,7 @@ export function Shell() {
   return (
     <>
       <RouteEffects />
+      <PreviewBanner />
       <a
         className="skip-link"
         href="#main"
@@ -1730,6 +1757,8 @@ export function Shell() {
           <Route path="/expertises/:id" element={<ServiceDetail />} />
           <Route path="/studio" element={<Studio />} />
           <Route path="/contact" element={<Contact />} />
+          <Route path="/realisations" element={<Realisations />} />
+          <Route path="/realisations/:id" element={<RealisationDetail />} />
           <Route path="/confidentialite" element={<Privacy />} />
           <Route path="*" element={<NotFound />} />
         </Routes>

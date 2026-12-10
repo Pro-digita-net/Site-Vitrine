@@ -81,12 +81,17 @@ export const config = {
     jwksUrl: text("ADMIN_OIDC_JWKS_URL"),
     // Revendication portant l'organisation ; doit être égale à CMS_ORGANIZATION.
     organizationClaim: text("ADMIN_OIDC_ORG_CLAIM", "organization"),
+    // Client OIDC public (PKCE) de l'interface /admin du site ; publié par GET /api/v1/admin/config.
+    clientId: text("ADMIN_OIDC_CLIENT_ID"),
     algorithms: list("ADMIN_OIDC_ALGORITHMS", "RS256,ES256"),
     jwksCacheMs: int("ADMIN_OIDC_JWKS_CACHE_MS", 10 * 60 * 1000),
     clockSkewSec: int("ADMIN_OIDC_CLOCK_SKEW_SEC", 30),
   },
 
   worker: {
+    // false : ce processus ne traite pas la file (poste de développement branché sur la base réelle :
+    // c'est le worker de production qui envoie e-mails et transmissions Atlas, une seule fois).
+    enabled: text("WORKER_ENABLED", "true") !== "false",
     pollMs: int("WORKER_POLL_MS", 15000),
     leaseMs: int("WORKER_LEASE_MS", 120000),
     // Délais entre tentatives (± 20 % d'aléa) ; au-delà, l'opération passe en `failed`
@@ -97,6 +102,15 @@ export const config = {
     jitter: text("WORKER_JITTER", "0.2") === "" ? 0.2 : Number(text("WORKER_JITTER", "0.2")),
     // Plafond appliqué à Retry-After (une valeur aberrante ne gèle pas la file).
     maxRetryAfterSec: int("WORKER_MAX_RETRY_AFTER_SEC", 6 * 3600),
+  },
+
+  // Statistiques : false sur les postes de développement branchés sur la base réelle (rien n'est enregistré).
+  analytics: { collect: text("ANALYTICS_COLLECT", "true") !== "false" },
+
+  // Audit SEO : site analysé (par défaut le site public) ; origines supplémentaires autorisées (ex. http://site:8080).
+  seo: {
+    baseUrl: text("SEO_AUDIT_BASE_URL") || text("PUBLIC_SITE_URL", "https://pro-digital.net"),
+    maxPages: int("SEO_AUDIT_MAX_PAGES", 150),
   },
 
   rateLimit: {
@@ -144,6 +158,7 @@ export function invalidConfig() {
   if (config.oidc.issuer && !/^https:\/\//.test(config.oidc.issuer) && !/^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(config.oidc.issuer)) {
     problems.push("ADMIN_OIDC_ISSUER doit être en https");
   }
+  if (config.oidc.clientId && !/^[A-Za-z0-9._-]{1,100}$/.test(config.oidc.clientId)) problems.push("ADMIN_OIDC_CLIENT_ID invalide");
   if (!/^[a-z0-9][a-z0-9-]{1,62}$/.test(config.cms.organization)) problems.push("CMS_ORGANIZATION invalide");
   for (const origin of config.adminAllowedOrigins) {
     if (!/^https:\/\/[a-z0-9.-]+(:\d{1,5})?$/.test(origin) && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d{1,5})?$/.test(origin)) {

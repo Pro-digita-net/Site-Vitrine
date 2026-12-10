@@ -12,7 +12,108 @@ Site vitrine de ProDigital (pro-digital.net), séparé en deux parties :
 
 À la racine ne restent que l'orchestration (`docker-compose*.yml`, `.env.example`) et `scripts/test-docker.ps1`.
 
-## Développement
+## Documents de mise en production
+
+| Document | Contenu |
+|---|---|
+| [docs/MISE-EN-PRODUCTION.md](docs/MISE-EN-PRODUCTION.md) | Coolify (apps 7, 12, 20), variables, migration 004 (sauvegarde, vérification, restauration), ordre, contrôles, retour arrière |
+| [docs/KEYCLOAK.md](docs/KEYCLOAK.md) | clients `vitrine-site` et `vitrine-admin` : paramètres exacts, rôles, mappers, validation |
+| [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md) | endpoints exposés, contrats avec Studio, Atlas, Core |
+
+## Rendu serveur (référencement sans JavaScript)
+
+Toutes les pages du site sont servies avec les **contenus publiés** dans le HTML initial (titre, description, canonique,
+Open Graph, H1, textes, FAQ et données structurées) : nginx insère par SSI dans la coquille du build
+(`dist/_ssr.html`) les fragments rendus par le backend (`/api/v1/public/render`), qui exécute le même code React que
+le site (`frontend/src/entry-server.jsx`, compilé dans l'image du backend par `npm run build:ssr`). Une publication est
+prise en compte immédiatement (caches vidés à chaque écriture du CMS), sans build ni redéploiement. Adresse inconnue :
+404. Backend indisponible : pages pré-rendues du build (ou 503 + `Retry-After` pour une page sans pré-rendu). En
+développement, Vite fait le même rendu (`vite.config.js`).
+
+## Environnement local (données réelles)
+
+Prérequis : Docker Desktop démarré, Node 22+, la clé SSH du VPS (`~/.ssh/id_ed25519_prodigital_vps`).
+
+```bash
+npm run dev          # code monté, rechargement à chaud du site (Vite) et du backend (Node)
+npm run dev:prod     # mêmes données, mais images de PRODUCTION (build Vite + nginx, backend) construites localement
+npm run dev:down     # arrêt          npm run dev:logs   # journaux
+npm run smoke        # contrôle en lecture seule : 27 pages dans Chrome, erreurs JS, CSP, statuts
+npm test             # tests unitaires (backend + contenu partagé)
+```
+
+- Site : <http://localhost:8088> · administration : <http://localhost:8088/admin> (port réglable : `PD_LOCAL_PORT` dans `.local/dev.env`).
+- **Mêmes fichiers Compose que Coolify** (`docker-compose.backend.yml` + `docker-compose.frontend.yml`), complétés par
+  `docker-compose.vps-link.yml` (tunnel, secret, port) et, en développement, `docker-compose.dev.yml` (code monté).
+- **Base réelle** `prodigital_vitrine` du VPS : le conteneur `vps-link` ouvre un tunnel SSH vers la base (aucun port public)
+  et porte le **même alias réseau** qu'en production ; la `DATABASE_URL` runtime est lue une fois sur le VPS
+  (`npm run dev:secrets`) dans `.local/secrets/` (non versionné). Les médias sont synchronisés dans les deux sens, de façon
+  additive (jamais de suppression).
+- **Rien d'automatique sur la base** : aucune migration, aucune réinitialisation, aucun test. Ce que vous faites dans
+  l'interface locale (formulaire, administration) écrit dans les vraies données.
+- **Worker désactivé en local** (`WORKER_ENABLED=false`) : les demandes envoyées depuis le poste sont enregistrées dans la
+  base réelle et traitées par le service de production (e-mail, Atlas) une seule fois.
+- Tests de bout en bout de l'administration sur une base **jetable** : `npm --prefix backend/contact-api run test:admin`
+  (après `npm run build` ; captures d'écran avec `ADMIN_E2E_SHOTS=<dossier>`).
+- **Statistiques** : `ANALYTICS_COLLECT=false` en local — vos consultations locales, les tests et l'administration ne sont
+  jamais comptés (le site exclut aussi aperçus, robots, navigateurs automatisés et DNT/GPC).
+
+## Administration du site (`/admin`)
+
+Application distincte du site public (`frontend/admin.html`, `frontend/src/admin/`), non indexée, servie par nginx sous `/admin`.
+Elle s'appuie sur l'API du backend Vitrine (CMS, demandes) — aucun autre stockage, aucun CRM concurrent d'Atlas.
+
+| Module | Rôle |
+|---|---|
+| Tableau de bord | demandes (7 / 30 jours), transmissions Atlas à surveiller, contenus publiés / à publier, médias, dernières demandes et modifications, raccourcis |
+| Pages et contenus | textes, titres, sections (affichées / masquées), boutons et liens de chaque page ; brouillon → aperçu réel (ordinateur / tablette / mobile) → publication ; versions et restauration |
+| Prestations | expertises, formations, logiciels : création, modification, catégorie, tarif, visuel, ordre, activation / désactivation, suppression restaurable |
+| Médiathèque | import (glisser-déposer), recherche, texte alternatif, publication, réutilisation dans les pages, suppression refusée si le média est utilisé |
+| Demandes de contact | recherche, filtres (état Atlas, période), détail, historique, relance des envois non aboutis |
+| Référencement / Paramètres | titres et méta-descriptions ; coordonnées, réseaux sociaux, navigation, pied de page, bandeau de contact |
+| Réalisations | projets : description, catégorie, technologies, visuel, ordre, mise en avant (accueil), prestations associées, publication (`/realisations`) |
+| FAQ | questions/réponses par catégorie, affichées en accordéon (+ données FAQPage) sur les pages et fiches choisies |
+| Catalogue SaaS / formations | en plus : liens, lien d'application, disponibilité, tarifs, visuels ; objectifs, prérequis, programme, modalités, niveau |
+| Formulaires | questions par sujet (type, obligatoire, choix, ordre — validées par le serveur), messages de confirmation, destinataires de la notification, accusé de réception, supervision des transmissions vers Atlas (erreurs, historique, relance sans doublon) |
+| Statistiques | visites, visiteurs estimés, pages vues, durée, rebond, entrées/sorties, sources et campagnes UTM, appareils, interactions, conversions, filtres, comparaison de périodes, exports CSV/JSON — collecte interne sans cookie |
+| Audit SEO | analyse réelle du site servi (HTTP, indexation, titres, H1–H6, liens cassés, canonique, sitemap, robots, Open Graph, données structurées, accessibilité, mobile, performance), score documenté, historique, comparaison, liens de correction |
+
+Fiches, réalisations et FAQ publiées depuis l'administration sont visibles **sans rebuild** : les pages sans pré-rendu
+sont servies avec un statut 200 dès qu'elles sont publiées (nginx `auth_request` → `/api/v1/public/route-check`), et
+`/sitemap.xml` est généré par le backend (repli sur celui du build). Contrats et dépendances : [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
+
+### Migration 004 (FAQ, statistiques, audits SEO, auteurs)
+
+Additive et sans perte. Sans elle, ces modules s'affichent « migration 004 requise » ; tout le reste fonctionne.
+
+```bash
+npm run db:migrate:prod -- --dry-run    # lecture seule : migrations appliquées / en attente
+npm run db:migrate:prod -- --confirm    # sauvegarde pg_dump vérifiée sur le VPS, PUIS 004, PUIS droits runtime
+```
+
+Procédure testée sur base jetable reproduisant la production : `npm --prefix backend/contact-api run test:migrate`.
+
+Les contenus sont stockés dans la collection `pages` (format du Site Manager de Studio, défini dans `shared/siteContent.js`).
+Tant que rien n'est publié, le site affiche ses textes d'origine (rendu strictement identique).
+
+**Connexion** : Keycloak (realm `prodigital`), code d'autorisation + PKCE, même mécanisme que Studio. Le backend vérifie le
+jeton (émetteur, audience `vitrine-admin`, revendication `organization`, rôles `cms.read|write|publish`,
+`requests.read|retry`). Configuration Keycloak requise :
+
+1. Client **`vitrine-admin`** (aucun flux de connexion) portant les rôles client `cms.read`, `cms.write`, `cms.publish`,
+   `requests.read`, `requests.retry`.
+2. Client public **`vitrine-site`** : *Standard flow* activé, PKCE `S256`, *Valid redirect URIs*
+   `https://pro-digital.net/admin/callback` et `http://localhost:8088/admin/callback`, *Valid post logout redirect URIs*
+   `https://pro-digital.net/admin` et `http://localhost:8088/admin`, *Web origins* `https://pro-digital.net` et `http://localhost:8088`.
+3. Sur `vitrine-site` (portée dédiée) : mapper **Audience** → `vitrine-admin` (jeton d'accès) ; mapper **organization** = `prodigital`
+   (attribut ou valeur fixe, jeton d'accès) ; rôles de `vitrine-admin` inclus dans la portée.
+4. Attribuer les rôles de `vitrine-admin` aux comptes autorisés (ex. contact@pro-digital.net).
+
+Backend (Coolify et `.local/dev.env`, déjà prérempli en local) : `ADMIN_OIDC_ISSUER=https://auth.pro-digital.net/realms/prodigital`,
+`ADMIN_OIDC_AUDIENCE=vitrine-admin`, `ADMIN_OIDC_CLIENT_ID=vitrine-site`. Sans ces valeurs, `/admin` affiche « non configurée ».
+La CSP de `/admin` autorise `https://auth.pro-digital.net` (`frontend/nginx/admin-security-headers.conf`).
+
+## Développement du site seul (sans Docker)
 
 ```bash
 cd frontend

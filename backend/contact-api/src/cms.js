@@ -9,12 +9,12 @@
 
 import { createHash } from "node:crypto";
 import { config } from "./config.js";
-import { getPool, withTransaction } from "./db.js";
+import { features, getPool, withTransaction } from "./db.js";
 import { authenticate, requirePermission } from "./auth.js";
 import { HttpError, correlationOf, isUuid, readJson, readRaw, send } from "./http.js";
 import { openStored, sniffType, storeBytes } from "./media.js";
 
-export const COLLECTIONS = ["pages", "realisations", "services", "saas", "formations", "forms", "media"];
+export const COLLECTIONS = ["pages", "realisations", "services", "saas", "formations", "forms", "media", "faq"];
 const PUBLIC_COLLECTIONS = COLLECTIONS.filter((c) => c !== "media");
 const ORG_RE = /^[a-z0-9][a-z0-9-]{1,62}$/;
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,119}$/;
@@ -95,7 +95,17 @@ export async function handlePublic(req, res, url) {
     return true;
   }
   if (!PUBLIC_COLLECTIONS.includes(collection)) throw new HttpError(400, "collection", "Collection inconnue.");
-  send(res, 200, { data: ours ? await publicEntries(org, collection) : [] }, { "Cache-Control": "public, max-age=60" });
+  if (collection === "faq" && !(await features()).faq) { send(res, 200, { data: [] }, { "Cache-Control": "public, no-cache" }); return true; }
+  // Revalidation à chaque chargement (ETag) : une publication est visible immédiatement, sans corps renvoyé si rien n'a changé.
+  const body = { data: ours ? await publicEntries(org, collection) : [] };
+  const etag = `"${createHash("sha256").update(JSON.stringify(body)).digest("base64url").slice(0, 32)}"`;
+  const headers = { "Cache-Control": "public, no-cache", ETag: etag };
+  if (req.headers["if-none-match"] === etag) {
+    res.writeHead(304, headers);
+    res.end();
+    return true;
+  }
+  send(res, 200, body, headers);
   return true;
 }
 
@@ -209,6 +219,7 @@ const ADMIN_ROUTES = [
     const body = await readJson(req, 300 * 1024);
     onlyKeys(body, ["collection", "slug", "sort_order", "draft", "file_id"]);
     if (!COLLECTIONS.includes(body.collection)) throw new HttpError(422, "collection", "Collection inconnue.");
+    if (body.collection === "faq" && !(await features()).faq) throw new HttpError(503, "migration_required", "La FAQ nécessite la migration 004 de la base.");
     const slug = parseSlug(body.slug);
     const draft = parseDraft(body.draft);
     const order = body.sort_order === undefined ? 0 : parseOrder(body.sort_order);
@@ -429,6 +440,8 @@ export async function handleAdmin(req, res, url) {
   const ctx = { ...identity, correlationId: correlationOf(req) };
   const params = route[1].exec(sub).slice(1);
   const result = await route[2]({ ctx, req, res, url, params });
+  // Toute écriture (publication, retrait, ordre, brouillon…) : rendu serveur, routes et réglages relus immédiatement.
+  if (req.method !== "GET") (await import("./render.js")).invalidatePublicCaches();
   if (result === null) return true;
   const { status = 200, body = result, headers = {} } = result.body !== undefined ? result : { body: result };
   send(res, status, body, { ...ADMIN_HEADERS, "X-Request-Id": ctx.correlationId, ...headers });

@@ -40,7 +40,9 @@ globalThis.fetch = async (url) => {
     return { ok: true, json: async () => ({ data: [{ slug: "cms-f", content: { name: "Formation CMS", category: "Web" } }] }) };
   }
   if (path.endsWith("/forms")) return { ok: true, json: async () => ({ data: [] }) };
-  if (path.includes("/services") || path.includes("/realisations")) throw new Error(`ne doit pas appeler ${path}`);
+  if (path.endsWith("/services")) return { ok: true, json: async () => ({ data: [] }) };
+  if (path.endsWith("/pages")) return { ok: true, json: async () => ({ data: [{ slug: "accueil", content: { schema: "vitrine-page/1", sections: [] } }] }) };
+  if (path.endsWith("/realisations") || path.endsWith("/faq")) return { ok: true, json: async () => ({ data: [] }) };
   throw new Error(`unexpected ${path}`);
 };
 
@@ -48,13 +50,31 @@ const loaded = await loadCatalog({ base: "https://core.test", org: "prodigital",
 assert.equal(loaded.source, "cms");
 assert.deepEqual(loaded.products, []);
 assert.equal(loaded.formations[0].name, "Formation CMS");
+// Aucune expertise publiée : expertises intégrées (le site n'est jamais sans expertise).
 assert.equal(loaded.services[0].name, "Static S");
+assert.equal(loaded.pages.accueil.schema, "vitrine-page/1");
 assert.equal(loaded.forms, null);
 assert.equal(loaded.projects, undefined);
 
 const offline = await loadCatalog({ base: "", org: "", staticCatalog });
 assert.equal(offline.source, "static");
 assert.equal(offline.forms, null);
+assert.deepEqual(offline.pages, {});
+
+// Même origine (base vide) : adresses relatives /api/v1/…, relayées par nginx ou Vite.
+const seen = [];
+globalThis.fetch = async (url) => { seen.push(String(url)); return { ok: true, json: async () => ({ data: String(url).endsWith("/services") ? [{ slug: "cms-s", content: { name: "Expertise CMS" } }] : [] }) }; };
+const same = await loadCatalog({ base: "", org: "prodigital", staticCatalog });
+assert.ok(seen.every((u) => u.startsWith("/api/v1/public/cms/prodigital/")), seen.join(","));
+assert.equal(same.services[0].name, "Expertise CMS");
+assert.equal(mapEntry({ slug: "m", content: { title: "Titre Studio", summary: "Résumé", mediaId: "123e4567-e89b-12d3-a456-426614174000" } }, { base: "", org: "prodigital" }).image, "/api/v1/public/cms/prodigital/media/123e4567-e89b-12d3-a456-426614174000");
 
 globalThis.fetch = originalFetch;
-console.log("cmsCatalog : SaaS/formations/forms dynamiques ; Projets retirés.");
+assert.deepEqual(loaded.realisations, []);
+import("./cmsCatalog.js").then(({ mapFaqEntry, faqFor }) => {
+  const q = mapFaqEntry({ slug: "delai", content: { question: "Quel délai ?", answer: "Deux semaines.", targets: ["page:accueil"] } });
+  assert.equal(faqFor([q], "page:accueil").length, 1);
+  assert.equal(faqFor([q], "page:contact").length, 0);
+  assert.equal(mapFaqEntry({ slug: "x", content: { question: "Sans réponse" } }), null);
+  console.log("cmsCatalog : SaaS/formations/forms/expertises/pages/réalisations/FAQ dynamiques, même origine.");
+});
