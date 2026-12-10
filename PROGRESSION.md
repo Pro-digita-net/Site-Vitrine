@@ -289,3 +289,22 @@ ame: ${PD_PROXY_NETWORK:-coolify} ; le commit ne touche que ce fichier et PROGRE
 - **Tests réels** : unitaires 17/17 ; intégration 24/24 ; contenu partagé 4/4 ; SEO build 26 pages ; **admin E2E 40/40** (dont HTML initial sans JavaScript et libellés éditoriaux) ; migration + restauration 7/7 ; vrai nginx (images de production, données réelles) : rendu serveur, 404, sitemap, repli backend arrêté ; HTML initial dev = production 10/10 ; rendu final identique à la livraison précédente 27/27 ; smoke 27 pages sans erreur JS/CSP en dev et en production.
 - **Documents** : docs/MISE-EN-PRODUCTION.md (apps 7/12/20, variables, ordre, contrôles, retour arrière, migration et restauration), docs/KEYCLOAK.md, docs/INTEGRATIONS.md (contrat Atlas facultatif). Informations transmises aux sessions Studio (Keycloak, à appliquer sur instruction de Yanis) et Atlas (contrat facultatif).
 - **Bloquants (actions de Yanis)** : configuration Keycloak ; commit/push ; `npm run db:migrate:prod -- --confirm` ; variables et redéploiement des apps 12 puis 20 ; GO de bascule des domaines.
+
+## [V3-VITRINE-PROD-20261210-1932] Mise en production candidate (sans bascule des domaines)
+- main = e5f59fb9 ; apps 12 et 20 épinglées sur e5f59fb9db30 et redéployées (19:29/19:30) ; app 7 intacte (74c75d99), auto-déploiement coupé sur 7, 12, 20.
+- Migration 004 appliquée via `npm run db:migrate:prod` (dry-run exact « En attente : 004-admin-analytics-seo.sql ») ; données identiques avant/après ; aucun droit DELETE pour site_vitrine.
+- Variables app 12 : ADMIN_OIDC_ISSUER/AUDIENCE/CLIENT_ID, SEO_AUDIT_ORIGINS ; app 20 : VITE_CMS_URL vide, VITE_CMS_ORG=prodigital.
+- Contrôles candidate OK (health, pages, 404, sitemap, admin config enabled). Client Keycloak `vitrine-site` absent (lecture seule) : /admin inutilisable pour l'instant.
+- App 7 : 0 POST /api depuis le 07/12. Bascule des domaines NON faite, en attente de l'ordre de Yanis.
+- Preuves : /opt/prodigital/prod-prep/evidence/vitrine-prod-20261210.txt
+## [V3-VITRINE-BASCULE-20261210-1955] Transfert des domaines publics app 7 vers app 20 (GO de Yanis 19:51)
+- 19:53 pré-vérifications : sauvegarde manuelle (20 min, eb285c12, lisible) ; app 7 depuis le 07/12 : 0 POST /api, aucune demande réelle ; Atlas /healthz 200.
+- 19:53:42 domaines retirés de l'app 7 (sans redéploiement ni arrêt) et ajoutés à l'app 20 (https://pro-digital.net,https://www.pro-digital.net, redirect both) ; app 20 déployée sur e5f59fb9 (16 s) ; 19:54:15 conteneur app 7 déconnecté du réseau coolify (réversible) pour retirer son routage résiduel.
+- Contrôles publics depuis le VPS : apex 200, www 301 puis 200, certificat Let's Encrypt valide jusqu'au 07/02/2027, HSTS conservé, /healthz 200, sitemap 26 URL, 404 sur page inconnue, formulaire affiché (non envoyé), http apex 301, http www 302 (écart mineur). Indisponibilité observée : 0 s (368 requêtes sondées, 0 échec).
+- App 7 intacte (74c75d99, healthy, 0 redémarrage), prête pour le retour arrière. Aucun code, Keycloak, Core, Atlas ni Git touché.
+- Preuves : /opt/prodigital/prod-prep/evidence/vitrine-prod-20261210.txt
+## [V3-VITRINE-KEYCLOAK-20261210-2015] Clients Keycloak de /admin créés (realm prodigital)
+- Cause du « Client not found » : les clients vitrine-site et vitrine-admin n'existaient pas. Créés selon docs/KEYCLOAK.md et le code (auth.js : aud=vitrine-admin, organization=prodigital, rôles dans resource_access.vitrine-admin.roles ; frontend : code + PKCE S256, redirect /admin/callback). Groupes Administration / Rédaction / Relation client ; contact@pro-digital.net dans Administration.
+- Sauvegardes avant : pg_dump keycloak + export du realm (/opt/prodigital/prod-prep/rollback/keycloak-*-before-vitrine-20261210T190932Z.*). Autres clients inchangés (comparaison avant/après).
+- Contrôles : page d'autorisation 200 (prod + localhost:8088), jeton exemple correct, variables ADMIN_OIDC_* et migration 004 vérifiées, site public 200. Connexion réelle (mot de passe + MFA) à faire par Yanis.
+- Preuves : /opt/prodigital/prod-prep/evidence/keycloak-vitrine-20261210.txt
